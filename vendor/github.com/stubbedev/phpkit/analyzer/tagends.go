@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
@@ -121,8 +122,46 @@ func (a *Analyzer) stmtEnds(site bodySite, st ast.Stmt, calls int) bool {
 			}
 		}
 		return a.endsWithin(site, t.Body().Stmts(), calls)
+	case ast.KindWhile:
+		return a.alwaysHolds(ast.Narrow[ast.While](st).Cond(), site.src.Text) && !a.jumpsOut(st.Node(), site.src.Text, 1)
+	case ast.KindDoWhile:
+		return a.alwaysHolds(ast.Narrow[ast.DoWhile](st).Cond(), site.src.Text) && !a.jumpsOut(st.Node(), site.src.Text, 1)
+	case ast.KindFor:
+		conds := ast.Narrow[ast.For](st).Cond()
+		return (conds.Len() == 0 || a.alwaysHolds(conds.At(conds.Len()-1), site.src.Text)) && !a.jumpsOut(st.Node(), site.src.Text, 1)
 	}
 	return false
+}
+
+// alwaysHolds tells whether the condition of a loop is written as one that is always true.
+func (a *Analyzer) alwaysHolds(cond ast.Expr, src string) bool {
+	if lit, ok := ast.As[ast.Literal](cond); ok {
+		return types.Truthiness(codex.LiteralType(a.arena, lit, src)) == types.AlwaysTruthy
+	}
+	return cond.Kind() == ast.KindConstFetch && strings.EqualFold(cond.Span().Text(src), token.TextTrue)
+}
+
+// jumpsOut tells whether a break or continue in a loop goes on after the outermost of the depth
+// loops and switches that it is in.
+func (a *Analyzer) jumpsOut(loop ast.Node, src string, depth uint32) bool {
+	found := false
+	ast.Walk(loop, func(n ast.Node) bool {
+		switch n.Kind() {
+		case ast.KindClosure, ast.KindArrowFunction, ast.KindFunctionDecl:
+			return false
+		case ast.KindWhile, ast.KindDoWhile, ast.KindFor, ast.KindForeach, ast.KindSwitch:
+			if n.ID() != loop.ID() {
+				found = found || a.jumpsOut(n, src, depth+1)
+				return false
+			}
+		case ast.KindBreak:
+			found = found || a.jumpDepth(ast.Narrow[ast.Break](n).Levels(), src) >= depth
+		case ast.KindContinue:
+			found = found || a.jumpDepth(ast.Narrow[ast.Continue](n).Levels(), src) > depth
+		}
+		return !found && !isDeclaration(n)
+	})
+	return found
 }
 
 func (a *Analyzer) exprEnds(site bodySite, e ast.Expr, calls int) bool {

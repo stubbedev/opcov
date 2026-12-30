@@ -2,7 +2,6 @@ package analyzer
 
 import (
 	"encoding/binary"
-	"iter"
 	"slices"
 	"strings"
 	"unsafe"
@@ -117,7 +116,7 @@ func (a *Analyzer) viewOf(class codex.Class, look codex.Lookup, kind ownUseKind)
 // sharedUse gives the methods of its own that a class comes to run by a method that it
 // inherits, and adds what the inherited ones do that run until then. It is worked out once for
 // all classes that have the same in common.
-func (a *Analyzer) sharedUse(class codex.Class, look codex.Lookup, ask useAsk, own *methodUse) (iter.Seq[string], bool) {
+func (a *Analyzer) sharedUse(class codex.Class, look codex.Lookup, ask useAsk, own *methodUse) (replacing []string, shared bool) {
 	if ask.view != noView {
 		return nil, false
 	}
@@ -129,13 +128,10 @@ func (a *Analyzer) sharedUse(class codex.Class, look codex.Lookup, ask useAsk, o
 	if ask.kind == propertiesWritten && len(w.inherited.views[ask.view-1]) == 0 {
 		return nil, true
 	}
-	shared := w.found[a.useOf(class, look, ask)]
-	own.escapes, own.unknown, own.bodies = own.escapes || shared.escapes, shared.unknown, shared.bodies
-	own.properties, own.replaced, own.givesThis = shared.properties, shared.replaced, own.givesThis || shared.givesThis
-	if len(shared.replacements) == 0 {
-		return nil, true
-	}
-	return slices.Values(shared.replacements), true
+	use := w.found[a.useOf(class, look, ask)]
+	own.escapes, own.unknown, own.bodies = own.escapes || use.escapes, use.unknown, use.bodies
+	own.properties, own.replaced, own.givesThis = use.properties, use.replaced, own.givesThis || use.givesThis
+	return use.replacements, true
 }
 
 // replacedCall names the method that a class with the view has of its own for a call in an

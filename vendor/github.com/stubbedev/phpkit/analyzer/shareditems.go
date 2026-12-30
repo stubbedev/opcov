@@ -138,6 +138,8 @@ func (s *scope) appendSharing(keys []string, key string) []string {
 	return keys
 }
 
+// appendShared looks for the names of an object once where they are all plain variables, since
+// each of these has the same names.
 func (s *scope) appendShared(keys []aliasedObject, key string) []aliasedObject {
 	mark := len(keys)
 	var held aliasTrust
@@ -149,6 +151,9 @@ func (s *scope) appendShared(keys []aliasedObject, key string) []aliasedObject {
 	within := func(key string) { add(key, aliasTrust{}) }
 	within(key)
 	one := true
+	named := mark
+	tied := s.pushTied()
+	defer s.popAliases(tied)
 	for next := mark; next < len(keys); next++ {
 		if next-mark == objectAliasClassLimit {
 			s.anyObjectWritten()
@@ -160,18 +165,31 @@ func (s *scope) appendShared(keys []aliasedObject, key string) []aliasedObject {
 		if array, item, ok := splitItem(key); ok && item != everyItem && s.reached(repeatedKey, key) {
 			within(array + itemSuffix)
 		}
-		class := s.pushAliasesOf(key)
-		one = one && namesOne(key) && !slices.ContainsFunc(class, func(alias aliasedObject) bool { return !namesOne(alias.key) })
 		across := func(key string, link aliasTrust) {
 			if one || !holdsItemOf(keys[mark:], key) {
 				add(key, link)
 			}
 		}
-		for _, alias := range class {
-			across(alias.key, alias.aliasTrust)
+		if next >= named {
+			s.aliases.followed++
+			class := s.pushAliasesOf(key)
+			one = one && namesOne(key) && !slices.ContainsFunc(class, func(alias aliasedObject) bool { return !namesOne(alias.key) })
+			for _, alias := range class {
+				across(alias.key, alias.aliasTrust)
+			}
+			if next == mark && len(keys)-mark == len(class) && !slices.ContainsFunc(class, func(alias aliasedObject) bool { return !isVariableKey(alias.key) }) {
+				named = len(keys)
+			}
+			s.popAliasClass(class)
 		}
-		s.popAliasClass(class)
-		s.eachShared(key, add)
+		for _, e := range tied {
+			if mayHoldOne(key, e.side) {
+				add(e.other, e.aliasTrust)
+			}
+			if mayHoldOne(key, e.other) {
+				add(e.side, e.aliasTrust)
+			}
+		}
 		if _, _, ok := splitItem(key); !ok {
 			continue
 		}
@@ -236,20 +254,22 @@ func (s *scope) followAgain(values []variable) {
 	}
 }
 
-func (s *scope) eachShared(key string, visit func(string, aliasTrust)) {
-	for _, v := range s.vars.of(markedVariable) {
-		rest, ok := labelled(v.name, sharedValueKey)
-		if !ok {
-			continue
-		}
-		from, to, _ := strings.Cut(rest, objectAliasSeparator+token.TextVariablePrefix)
-		if mayHoldOne(key, from) {
-			visit(to, aliasTrustOf(*v))
-		}
-		if mayHoldOne(key, to) {
-			visit(from, aliasTrustOf(*v))
+// pushTied gives the values that are noted to be one where they lie in properties or items.
+func (s *scope) pushTied() []objectAlias {
+	mark := len(s.aliases.edges)
+	for i, v := range s.vars.of(markedVariable) {
+		if rest, ok := labelled(v.name, sharedValueKey); ok {
+			from, to, _ := strings.Cut(rest, objectAliasSeparator+token.TextVariablePrefix)
+			s.aliases.edges = append(s.aliases.edges, objectAlias{at: i, name: v.name, side: from, other: to, aliasTrust: aliasTrustOf(*v)})
 		}
 	}
+	return s.aliases.edges[mark:]
+}
+
+// isVariableKey tells whether a key names a variable and nothing in it.
+func isVariableKey(key string) bool {
+	name, rest := splitLabel(key)
+	return name != token.TextNone && rest == token.TextNone
 }
 
 func namesOne(key string) bool {

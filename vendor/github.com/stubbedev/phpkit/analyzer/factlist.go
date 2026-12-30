@@ -5,6 +5,7 @@ import "slices"
 const (
 	noFact            = -1
 	scannedFacts      = 32
+	searchedFacts     = 8
 	scans             = 4
 	factsPerPairLimit = 16
 	factsLimit        = 1024

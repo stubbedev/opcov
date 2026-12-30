@@ -25,7 +25,7 @@ type reread struct {
 	exact    int
 	head     *scope
 	entry    *scope
-	least    bool
+	resumes  bool
 	back     []jumped
 	from     *scope
 	captures []valued
@@ -196,16 +196,36 @@ func (a *Analyzer) resume(refs []written, kept []valued) {
 	}
 }
 
-// growsFrom tells whether a closure is made with no less than when it was read before, and with
-// just what it was then where a variable was widened: from other values that one may stay
-// narrower.
+// growsFrom tells whether a closure goes on from what it settled on, which it does not where
+// anything may refer to what it changes.
 func (a *Analyzer) growsFrom(kept *reread, entry *scope) bool {
-	return entry.references.live() == 0 && !slices.ContainsFunc(kept.widened, func(name string) bool {
-		return entry.surely(name) != kept.entry.surely(name)
+	return entry.references.live() == 0 && a.resumesFrom(kept, entry)
+}
+
+// resumesFrom tells whether a closure or a loop is entered with no less than when it was read
+// before, and where a variable was widened with just what that was then or came to be: from other
+// values it may stay narrower.
+func (a *Analyzer) resumesFrom(kept *reread, entry *scope) bool {
+	return !slices.ContainsFunc(kept.widened, func(name string) bool {
+		held := entry.surely(name)
+		return held != kept.entry.surely(name) && (kept.head == nil || held != kept.head.surely(name))
 	}) && a.holdsAll(entry, kept.entry)
 }
 
-// noteWidened notes that a variable that a closure captures by reference was widened.
+// widens tells whether what is kept there is wider than what comes of it without widening.
+func (r *rereads) widens(at rereadAt) bool {
+	return !r.exact(at) || at != outermost && len(r.nodes[at].widened) > 0
+}
+
+// forgetWidened lets a loop start over with no variable that was widened.
+func (r *rereads) forgetWidened(at rereadAt) {
+	if at != outermost {
+		r.nodes[at].widened = r.nodes[at].widened[:0]
+	}
+}
+
+// noteWidened notes that a variable was widened that a closure captures by reference or a loop
+// changes.
 func (r *rereads) noteWidened(at rereadAt, name string) {
 	if at != outermost && !slices.Contains(r.nodes[at].widened, name) {
 		r.nodes[at].widened = append(r.nodes[at].widened, name)
@@ -251,16 +271,16 @@ func (r *rereads) keepClosures(at rereadAt, sites []closureSite) {
 	}
 }
 
-// keepHead keeps what a loop within another settled on, what it was entered with, and whether
-// that is the least it holds from there, which nothing was widened for.
-func (a *Analyzer) keepHead(at rereadAt, entry, head *scope, least bool) {
+// keepHead keeps what a loop within another settled on, what it was entered with, and whether it
+// may go on from there when it is entered with more.
+func (a *Analyzer) keepHead(at rereadAt, entry, head *scope, resumes bool) {
 	if at == outermost {
 		a.release(head)
 		return
 	}
 	kept := &a.rereads.nodes[at]
 	a.releaseHead(kept)
-	kept.head, kept.entry, kept.least = head, a.clone(entry), least
+	kept.head, kept.entry, kept.resumes = head, a.clone(entry), resumes
 }
 
 func (a *Analyzer) releaseHead(kept *reread) {
@@ -274,21 +294,21 @@ func (a *Analyzer) releaseHead(kept *reread) {
 }
 
 // keptHead gives what a loop settled on when it was read before, with what it is entered with
-// now. Where that is no less than it was then, the loop comes to hold no less than the least it
-// held, so that it goes on from there. Else it does so only where it was read too often.
+// now. Where that is no less than it was then, the loop comes to hold no less than it held, so that
+// it goes on from there. Else it does so only where it was read too often.
 func (a *Analyzer) keptHead(at rereadAt, entry *scope) (*scope, bool) {
 	if at == outermost {
 		return nil, false
 	}
 	kept := &a.rereads.nodes[at]
-	if kept.head == nil || a.rereads.exact(at) && (!kept.least || !a.holdsAll(entry, kept.entry)) {
+	if kept.head == nil || a.rereads.exact(at) && (!kept.resumes || !a.resumesFrom(kept, entry)) {
 		return nil, false
 	}
 	if !a.rereads.exact(at) && a.holdsAll(kept.head, entry) {
 		return a.clone(kept.head), true
 	}
 	head := a.clone(entry)
-	a.absorb(head, kept.head)
+	a.absorbEarlier(head, kept.head)
 	if !a.rereads.exact(at) {
 		head.keepFacts(kept.head)
 		head.keepLinks(kept.head)
@@ -301,7 +321,7 @@ func (a *Analyzer) keptHead(at rereadAt, entry *scope) (*scope, bool) {
 func (a *Analyzer) holdsAll(s, less *scope) bool {
 	joined := a.clone(s)
 	defer a.release(joined)
-	a.absorb(joined, less)
+	a.absorbEarlier(joined, less)
 	return a.knowsNoMore(s, joined)
 }
 

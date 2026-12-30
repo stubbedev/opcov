@@ -34,8 +34,8 @@ func (l *propertyLosses) add(property string, loses loss) {
 }
 
 func (l *propertyLosses) join(other propertyLosses) {
-	l.nulled, l.emptied = addNames(l.nulled, slices.Values(other.nulled)), addNames(l.emptied, slices.Values(other.emptied))
-	l.filled = addNames(l.filled, slices.Values(other.filled))
+	l.nulled, l.emptied = addNames(l.nulled, other.nulled), addNames(l.emptied, other.emptied)
+	l.filled = addNames(l.filled, other.filled)
 	l.unknown = l.unknown || other.unknown
 }
 
@@ -72,8 +72,10 @@ func (a *Analyzer) lossesOf(k codex.Class) *propertyLosses {
 	if found, ok := a.losses[k.Name()]; ok {
 		return found
 	}
-	w := lossWalk{a: a, class: k}
+	w := lossWalk{a: a, class: k, lossBuffers: a.lossBuffers}
+	a.lossBuffers = lossBuffers{}
 	w.walkClass()
+	a.lossBuffers = w.lossBuffers
 	if w.remakes {
 		w.found.join(w.making)
 	}
@@ -91,8 +93,22 @@ type lossWalk struct {
 	found   propertyLosses
 	making  propertyLosses
 	remakes bool
-	// asked are the variables that are being asked what they hold.
-	asked []string
+	lossBuffers
+}
+
+// lossBuffers are what one walk leaves for the next to use. Stored is of the body that is walked.
+// AskedNull and askedObject are the variables of which it was asked, for the assignment that is
+// read, whether they may hold null or an object. One that may answers for all that led to it, so
+// none is asked twice.
+type lossBuffers struct {
+	stored                 storedValues
+	askedNull, askedObject []string
+}
+
+func (b *lossBuffers) wipe() {
+	b.stored.wipe()
+	wipe(&b.askedNull)
+	wipe(&b.askedObject)
 }
 
 var lifeMethods = [...]string{token.TextConstructor, token.TextCloneMethod, token.TextWakeup, token.TextUnserializeMethod, token.TextDestructor}
@@ -125,6 +141,7 @@ func (w *lossWalk) walkClass() {
 			return
 		}
 		w.site = site
+		w.stored.forget()
 		w.walk(site.body, lossFrame{making: beginsOrEnds(m.Name()), byRef: m.Flags()&symbols.ByRef != 0})
 	}
 }
@@ -166,7 +183,9 @@ func (w *lossWalk) enter(n ast.Node, in lossFrame) {
 		w.found.unknown = true
 	case ast.KindAssign:
 		if as := ast.Narrow[ast.Assign](n); !as.ByRef() && codex.Destructured(as.Target()).Len() == 0 {
-			w.lost(as.Target(), w.assigned(as), in)
+			if isWithinProperty(as.Target()) {
+				w.lost(as.Target(), w.assigned(as), in)
+			}
 			return
 		}
 	case ast.KindPostfix, ast.KindUnary:
@@ -209,17 +228,18 @@ func (w *lossWalk) called(name ast.Expr) {
 
 // assigned tells what a property loses, or takes, that is assigned as a whole.
 func (w *lossWalk) assigned(as ast.Assign) loss {
+	w.askedNull, w.askedObject = w.askedNull[:0], w.askedObject[:0]
 	loses := losesItems
 	switch as.Op() {
 	case token.PlusEqual:
 		loses = 0
 	case token.Equals:
-		if !w.a.neverNullValue(w.site, as.Value()) {
+		if !w.neverNullValue(as.Value()) {
 			loses = losesHeld
 		}
 	case token.CoalesceEqual:
 		loses = 0
-		if !w.a.neverNullValue(w.site, as.Value()) {
+		if !w.neverNullValue(as.Value()) {
 			loses = losesValue
 		}
 	}
@@ -257,7 +277,18 @@ func (w *lossWalk) taken(v ast.Expr, in lossFrame) {
 
 // lent follows what a call may be given by reference.
 func (w *lossWalk) lent(n ast.Node, in lossFrame) {
-	w.a.eachLent(w.site, n, isWithinProperty, func(e ast.Expr) { w.lost(e, losesAny, in) })
+	for i, arg := range handedArgs(n).All() {
+		if isWithinProperty(arg.Value()) && w.refers(n, arg, i) {
+			w.lost(arg.Value(), losesAny, in)
+		}
+	}
+}
+
+// refers tells whether a call may take an argument by reference.
+func (w *lossWalk) refers(call ast.Node, arg ast.Arg, i int) bool {
+	var few [fewTargets]declared
+	targets, resolved := w.a.siteTargets(w.site, call, few[:0])
+	return !resolved || takesByRef(targets, i, arg, w.site.src.Text)
 }
 
 func isWithinProperty(e ast.Expr) bool { return isProperty(itemRoot(e)) }
@@ -308,14 +339,14 @@ func (w *lossWalk) lost(target ast.Expr, loses loss, in lossFrame) {
 // just made, or one of a class that shares no object with this one.
 func (w *lossWalk) elsewhere(object ast.Expr) bool {
 	if v, ok := ast.As[ast.Variable](object); ok {
-		values, all := w.a.valuesAssigned(w.site, ast.VariableName(w.site.src.Text, v))
+		name := ast.VariableName(w.site.src.Text, v)
 		made := func(e ast.Expr) bool { return e.Kind() == ast.KindClone || e.Kind() == ast.KindNew }
-		_, given := parameterNamed(w.site.member, ast.VariableName(w.site.src.Text, v))
-		if all && !given && len(values) > 0 && !slices.ContainsFunc(values, func(e ast.Expr) bool { return !made(e) }) {
+		if _, given := parameterNamed(w.site.member, name); !given && w.storesOnly(name, storedAsWhole, given, made) {
 			return true
 		}
 	}
-	classes, ok := w.a.siteReceivers(w.site, object)
+	var few [fewTargets]codex.Class
+	classes, ok := w.a.siteReceivers(w.site, object, few[:0])
 	own := w.a.arena.Named(w.class.Name(), types.Exact)
 	return ok && !slices.ContainsFunc(classes, func(k codex.Class) bool {
 		return !w.a.check.Disjoint(own, w.a.arena.Named(k.Name(), types.Exact))
@@ -430,97 +461,31 @@ func (a *Analyzer) namesNoObject(t types.Type) bool {
 // variableHoldsNoObject tells whether everything that a variable is given, as a whole or as an
 // item, is written so that it gives no object. What it is given of itself adds nothing.
 func (w *lossWalk) variableHoldsNoObject(name string, into ast.Expr) bool {
-	if slices.Contains(w.asked, name) {
+	if slices.Contains(w.askedObject, name) {
 		return true
 	}
 	if name == token.TextThis {
 		return false
 	}
-	w.asked = append(w.asked, name)
-	defer func() { w.asked = w.asked[:len(w.asked)-1] }()
+	w.askedObject = append(w.askedObject, name)
 	p, given := parameterNamed(w.site.member, name)
 	if given && (p.Flags()&symbols.ByRef != 0 || !w.a.namesNoObject(w.a.arena.Import(p.Native()))) {
 		return false
 	}
-	values, all := w.a.valuesStored(w.site, func(e ast.Expr) bool { return w.a.rootedIn(w.site, e, name) })
-	return all && (given || len(values) > 0) && !slices.ContainsFunc(values, func(e ast.Expr) bool { return !w.givesNoObject(e, into) })
-}
-
-func (a *Analyzer) rootedIn(site bodySite, e ast.Expr, name string) bool {
-	v, ok := dimRoot(e)
-	return ok && ast.VariableName(site.src.Text, v) == name
-}
-
-// valuesAssigned gives what a body assigns to a variable, and whether nothing else can write
-// it.
-func (a *Analyzer) valuesAssigned(site bodySite, name string) (values []ast.Expr, all bool) {
-	return a.valuesStored(site, func(e ast.Expr) bool {
-		v, ok := ast.As[ast.Variable](e)
-		return ok && ast.VariableName(site.src.Text, v) == name
-	})
-}
-
-// valuesStored gives what a body assigns to the targets that are asked for, and whether nothing
-// else can write them.
-func (a *Analyzer) valuesStored(site bodySite, names func(ast.Expr) bool) (values []ast.Expr, all bool) {
-	all = true
-	writes := func(target ast.Expr) { all = all && !names(target) }
-	ast.Walk(site.body, func(n ast.Node) bool {
-		switch n.Kind() {
-		case ast.KindVariableVariable, ast.KindInclude, ast.KindEval:
-			all = false
-		case ast.KindCall:
-			all = all && !codex.CallsByName(ast.Narrow[ast.Call](n), site.src.Text)
-		case ast.KindGlobal, ast.KindStaticVar, ast.KindCatch, ast.KindParam:
-			ast.Children(n, func(c ast.Node) { writes(ast.Narrow[ast.Expr](c)) })
-		case ast.KindClosureUse:
-			if use := ast.Narrow[ast.ClosureUse](n); use.ByRef() {
-				writes(use.Var().Expr())
-			}
-		case ast.KindAssign:
-			if as := ast.Narrow[ast.Assign](n); names(as.Target()) && !as.ByRef() {
-				all = all && as.Op() == token.Equals
-				values = append(values, as.Value())
-				return all
-			}
-		}
-		codex.WriteTargets(n, writes)
-		a.eachLent(site, n, names, writes)
-		return all
-	})
-	return values, all
-}
-
-// eachLent visits the arguments of a call that it may take by reference, of those asked for.
-func (a *Analyzer) eachLent(site bodySite, n ast.Node, asked func(ast.Expr) bool, visit func(ast.Expr)) {
-	var few [fewTargets]declared
-	var targets []declared
-	looked, resolved := false, false
-	for i, arg := range handedArgs(n).All() {
-		if !asked(arg.Value()) {
-			continue
-		}
-		if !looked {
-			targets, resolved = a.siteTargets(site, n, few[:0])
-			looked = true
-		}
-		if !resolved || takesByRef(targets, i, arg, site.src.Text) {
-			visit(arg.Value())
-		}
-	}
+	return w.storesOnly(name, storedInItem, given, func(e ast.Expr) bool { return w.givesNoObject(e, into) })
 }
 
 // neverNullValue tells whether an expression is written so that it never gives null.
-func (a *Analyzer) neverNullValue(site bodySite, e ast.Expr) bool {
+func (w *lossWalk) neverNullValue(e ast.Expr) bool {
 	each := func(of ...ast.Expr) bool {
-		return !slices.ContainsFunc(of, func(e ast.Expr) bool { return !a.neverNullValue(site, e) })
+		return !slices.ContainsFunc(of, func(e ast.Expr) bool { return !w.neverNullValue(e) })
 	}
 	switch e.Kind() {
 	case ast.KindLiteral, ast.KindMagicConst, ast.KindInterpolatedString, ast.KindNew, ast.KindClone, ast.KindArray, ast.KindClosure,
 		ast.KindArrowFunction, ast.KindCast, ast.KindIsset, ast.KindEmpty, ast.KindInstanceOf:
 		return true
 	case ast.KindConstFetch:
-		text := e.Span().Text(site.src.Text)
+		text := e.Span().Text(w.site.src.Text)
 		return strings.EqualFold(text, token.TextTrue) || strings.EqualFold(text, token.TextFalse)
 	case ast.KindUnary:
 		switch u := ast.Narrow[ast.Unary](e); u.Op() {
@@ -547,41 +512,39 @@ func (a *Analyzer) neverNullValue(site bodySite, e ast.Expr) bool {
 		as := ast.Narrow[ast.Assign](e)
 		return as.Op() != token.Equals && as.Op() != token.CoalesceEqual || each(as.Value())
 	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall:
-		return a.neverNullCall(site, e)
+		return w.neverNullCall(e)
 	case ast.KindVariable:
-		return a.neverNullVariable(site, ast.VariableName(site.src.Text, ast.Narrow[ast.Variable](e)))
+		return w.neverNullVariable(ast.VariableName(w.site.src.Text, ast.Narrow[ast.Variable](e)))
 	}
 	return false
 }
 
-func (a *Analyzer) neverNullCall(site bodySite, e ast.Expr) bool {
+func (w *lossWalk) neverNullCall(e ast.Expr) bool {
 	if m, ok := ast.As[ast.MethodCall](e); ok && m.Nullsafe() {
 		return false
 	}
 	var few [fewTargets]declared
-	targets, resolved := a.siteTargets(site, e.Node(), few[:0])
+	targets, resolved := w.a.siteTargets(w.site, e.Node(), few[:0])
 	return resolved && len(targets) > 0 && !slices.ContainsFunc(targets, func(d declared) bool {
 		if d.kind == FunctionCall {
-			return !a.neverNull(a.functionReturnType(d.member))
+			return !w.a.neverNull(w.a.functionReturnType(d.member))
 		}
-		return !a.neverNull(a.memberType(d.look))
+		return !w.a.neverNull(w.a.memberType(d.look))
 	})
 }
 
 // neverNullVariable tells whether everything that a variable is given is written so that it is
 // never null. What it is given of itself adds nothing.
-func (a *Analyzer) neverNullVariable(site bodySite, name string) bool {
-	if name == token.TextThis || slices.Contains(a.neverNullAsked, name) {
+func (w *lossWalk) neverNullVariable(name string) bool {
+	if name == token.TextThis || slices.Contains(w.askedNull, name) {
 		return true
 	}
-	a.neverNullAsked = append(a.neverNullAsked, name)
-	defer func() { a.neverNullAsked = a.neverNullAsked[:len(a.neverNullAsked)-1] }()
-	p, given := parameterNamed(site.member, name)
-	if given && (p.Flags()&symbols.ByRef != 0 || !a.neverNull(a.arena.Import(p.Native()))) {
+	w.askedNull = append(w.askedNull, name)
+	p, given := parameterNamed(w.site.member, name)
+	if given && (p.Flags()&symbols.ByRef != 0 || !w.a.neverNull(w.a.arena.Import(p.Native()))) {
 		return false
 	}
-	values, all := a.valuesAssigned(site, name)
-	return all && (given || len(values) > 0) && !slices.ContainsFunc(values, func(e ast.Expr) bool { return !a.neverNullValue(site, e) })
+	return w.storesOnly(name, storedAsWhole, given, w.neverNullValue)
 }
 
 // lastingPath is a path that keeps part of what is known of it when code runs that may write

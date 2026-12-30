@@ -243,7 +243,7 @@ func (a *Analyzer) followLinks(s *scope, i int) {
 }
 
 func (a *Analyzer) followFacts(s *scope, reached []int) {
-	if len(s.facts) == 0 {
+	if len(s.facts) == 0 || !slices.ContainsFunc(reached, s.vars.names.tells) {
 		return
 	}
 	places := a.places
@@ -251,18 +251,23 @@ func (a *Analyzer) followFacts(s *scope, reached []int) {
 	for _, i := range reached {
 		places[s.vars.at(i).name] = i
 	}
-	for _, f := range s.facts {
-		i, ok := places[f.subject]
-		if !ok {
+	subject, i, held := token.TextNone, 0, false
+	for k := range s.facts {
+		f := &s.facts[k]
+		if f.subject != subject {
+			subject = f.subject
+			i, held = places[subject]
+		}
+		if !held {
 			continue
 		}
-		switch held := s.vars.at(i).typ; {
+		switch t := s.vars.at(i).typ; {
 		case !f.guard.IsNil():
-			if a.check.Contains(f.guard, held) {
-				a.enforce(s, s.find(f.variable), f)
+			if a.check.Contains(f.guard, t) {
+				a.enforce(s, s.find(f.variable), *f)
 			}
-		case !s.vars.at(i).path && types.Truthiness(held) == ordered(f.truthy, !f.truthy):
-			a.enforce(s, s.find(f.variable), f)
+		case !s.vars.at(i).path && types.Truthiness(t) == ordered(f.truthy, !f.truthy):
+			a.enforce(s, s.find(f.variable), *f)
 		}
 	}
 }
@@ -425,7 +430,7 @@ func (a *Analyzer) double(i int, own, other valued) {
 }
 
 func differ(x, y valued) bool {
-	return !x.typ.IsNil() && !y.typ.IsNil() && !types.Equal(x.typ, y.typ)
+	return !x.typ.IsNil() && !y.typ.IsNil() && !x.keyedAlikeBy(y) && !types.Equal(x.typ, y.typ)
 }
 
 func (a *Analyzer) joinedPair(x, y valued) valued {
@@ -435,7 +440,7 @@ func (a *Analyzer) joinedPair(x, y valued) valued {
 	pair := [2]valued{x, y}
 	joined, ok := a.joinedPairs[pair]
 	if !ok {
-		joined = x.with(y, a.join)
+		joined = a.together(x, y, a.join)
 		a.joinedPairs[pair] = joined
 	}
 	return a.withMixedOrigin(joined, x.typ, y.typ)

@@ -116,3 +116,14 @@ func anyItems(t Type, key, value uint32) node {
 	}
 	return n
 }
+
+// weightOf gives what some types weigh together.
+func weightOf(ts []Type) int {
+	weight := 0
+	for _, t := range ts {
+		if !t.IsNil() {
+			weight += int(t.n().weight)
+		}
+	}
+	return weight
+}

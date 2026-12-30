@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"maps"
 	"sync"
 	"sync/atomic"
 
@@ -83,17 +84,19 @@ func (k *keptInference) waitsFor(chain *inferenceChain) bool {
 // Inferences are what the analyzers of a codebase infer that have the same Config, which share
 // it.
 type Inferences struct {
-	lock     sync.Mutex
-	finished *sync.Cond
-	known    map[inferredKey]*keptInference
-	spare    []*Analyzer
-	visited  atomic.Int64
-	bodies   atomic.Int64
-	bytes    atomic.Int64
+	lock      sync.Mutex
+	finished  *sync.Cond
+	known     map[inferredKey]*keptInference
+	leaked    map[leakedKey]leakedErrors
+	followers map[followersKey]*followers
+	spare     []*Analyzer
+	visited   atomic.Int64
+	bodies    atomic.Int64
+	bytes     atomic.Int64
 }
 
 func NewInferences() *Inferences {
-	i := &Inferences{known: map[inferredKey]*keptInference{}}
+	i := &Inferences{known: map[inferredKey]*keptInference{}, leaked: map[leakedKey]leakedErrors{}, followers: map[followersKey]*followers{}}
 	i.finished = sync.NewCond(&i.lock)
 	return i
 }
@@ -107,6 +110,8 @@ func (i *Inferences) Forget(changed func(path string) bool) {
 			delete(i.known, key)
 		}
 	}
+	i.forgetFollowed(changed)
+	maps.DeleteFunc(i.leaked, func(_ leakedKey, by leakedErrors) bool { return changed(by.from.Path()) })
 }
 
 func (i *Inferences) of(key inferredKey) *keptInference {

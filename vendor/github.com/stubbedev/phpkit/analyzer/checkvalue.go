@@ -391,6 +391,11 @@ func (a *Analyzer) offsetRead(d ast.ArrayDimFetch, array, key types.Type, s *sco
 	a.missingOffset(offsetLookup{atoms: a.typeBuf[mark:], array: array, key: key, at: d.Span(), keepsOpen: a.keepsOpen(d.Array(), array, s), read: d, in: s})
 }
 
+// numberOrText tells of the types of values that are either, of which only the text has offsets.
+func numberOrText(atom types.Type) bool {
+	return isArrayKey(atom) || atom.Kind() == types.KindNumeric
+}
+
 func (a *Analyzer) offsetInaccessible(array types.Type) bool {
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
@@ -889,7 +894,7 @@ func (a *Analyzer) operandsToCheck(op token.Kind, l, r types.Type) (types.Type, 
 }
 
 func (a *Analyzer) partlyAdds(l, r types.Type) bool {
-	return a.infersAsPsalm() && a.strict&StrictMaybes != 0 && (a.allOf(l, isArray) && a.partlyArray(r) || a.allOf(r, isArray) && a.partlyArray(l))
+	return a.infersAsPsalm() && a.strict&StrictMaybes != 0 && a.anyOf(l, isArray) && a.anyOf(r, isArray) && (a.partlyArray(l) || a.partlyArray(r))
 }
 
 func (a *Analyzer) partlyArray(t types.Type) bool { return a.anyOf(t, isArray) && !a.allOf(t, isArray) }
@@ -1164,7 +1169,7 @@ func (a *Analyzer) checkUnsetOffset(d ast.ArrayDimFetch, s *scope) bool {
 	read := a.clone(s)
 	a.quiet++
 	container := a.expr(d.Array(), read)
-	key := a.expr(d.Dim(), read)
+	key := a.keyAmong(a.evaluate(d.Dim(), read), container).typ
 	a.quiet--
 	a.release(read)
 	if isUnknown(container) || !a.unsetsText(container) && (isUnknown(key) || !a.lacksOffset(container, key)) {
@@ -1186,7 +1191,7 @@ func (a *Analyzer) lacksOffset(container, key types.Type) bool {
 		if !a.offsetAccessible(atom) {
 			return a.maybeOffsetAccessible(atom)
 		}
-		return a.atomPresence(atom, key) != absent
+		return !numberOrText(atom) && a.atomPresence(atom, key) != absent
 	})
 }
 

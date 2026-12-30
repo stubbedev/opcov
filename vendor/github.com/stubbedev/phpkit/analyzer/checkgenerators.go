@@ -1,8 +1,6 @@
 package analyzer
 
 import (
-	"strings"
-
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
@@ -48,7 +46,7 @@ func (a *Analyzer) namesGenerator(atom types.Type) bool {
 		}
 		return false
 	}
-	return atom.Kind() == types.KindNamed && (strings.EqualFold(atom.Class(), token.TextGenerator) || a.unknownClass(atom))
+	return isGenerator(atom) || atom.Kind() == types.KindNamed && a.unknownClass(atom)
 }
 
 func (a *Analyzer) yieldPlace(at ast.Span) {

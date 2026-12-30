@@ -32,6 +32,11 @@ func normalized(t, native types.Type) valued {
 	return valued{typ: t, native: native}
 }
 
+// unknown tells whether nothing is known of a value.
+func (v valued) unknown() bool {
+	return isUnknown(v.typ) && (v.native.IsNil() || isUnknown(v.native))
+}
+
 func (v valued) certain() bool { return v.typ == v.native }
 
 func (v valued) alike(other valued) bool {
@@ -83,19 +88,25 @@ func (v valued) yielding(missable bool) valued {
 }
 
 func (v valued) with(other valued, combine func(x, y types.Type) types.Type) valued {
+	if before, ok := v.beforeTest(other); ok {
+		return before
+	}
 	if joined, ok := joinedMissable(v, other, combine); ok {
 		return joined
 	}
-	joined, t := valued{}, combine(v.typ, other.typ)
-	switch {
-	case v.certain() && other.certain():
-		joined = certain(t)
-	case v.native.IsNil() || other.native.IsNil():
-		joined = documented(t)
-	default:
-		joined = normalized(t, combine(v.native, other.native))
+	joined, notes := valued{}, (v.overflows|other.overflows)&^keyedByTaken
+	if v.overflows&other.overflows&takenFromDoubt == 0 {
+		notes &^= takenFromDoubt
 	}
-	return joined.overflowing(v.overflows | other.overflows).doubting(v.doubted || other.doubted).missing(v.missesWith(other)).yielding(v.yieldsMissable || other.yieldsMissable)
+	switch {
+	case notes&takenFromKey != 0:
+		joined, notes = v.joinedKeys(other, combine)
+	case v.certain() && other.certain():
+		joined = certain(combine(v.typ, other.typ))
+	default:
+		joined = normalized(combine(v.typ, other.typ), combinedKnown(v.native, other.native, combine))
+	}
+	return joined.overflowing(notes).doubting(v.doubted || other.doubted).missing(v.missesWith(other)).yielding(v.yieldsMissable || other.yieldsMissable)
 }
 
 func (a *Analyzer) unionOf(x, y types.Type) types.Type { return a.arena.Union(x, y) }
@@ -304,7 +315,8 @@ func (a *Analyzer) annotationHeld(tag written, s *scope) valued {
 }
 
 func (a *Analyzer) storedIn(d offsetTarget, container, key, value valued) valued {
-	t, overflows := a.stored(d, container.typ, key.typ, value.typ), container.overflows|value.overflows
+	container, keyed := a.keyedFor(container, key, value)
+	t, overflows := a.stored(d, container.typ, key.typ, value.typ), container.overflows&^keyedByTaken|value.overflows&^(takenFromKey|keyedByTaken)|keyed
 	switch {
 	case container.certain() && key.certain() && value.certain():
 		return certain(t).overflowing(overflows)
@@ -346,9 +358,44 @@ func (a *Analyzer) nativeItem(native, item types.Type) (key, value valued) {
 	return normalized(item.Key(), nativeKey), normalized(item.Value(), nativeValue)
 }
 
-// given passes on to a key and an item what is known of the value they come from.
+// given passes on to a key and an item what is known of the value they come from. Where all keys are
+// strings, one such as "5" is an int for PHP; where ints are declared too, a string is one that a
+// test left over.
 func (v valued) given(key, value valued) (valued, valued) {
-	return key.doubting(v.doubted), value.overflowing(v.overflows).doubting(v.doubted)
+	switch {
+	case v.overflows&keyedByTaken != 0:
+		key = key.overflowing(takenFromKey)
+		if !holdsInt(key.typ) {
+			return key.doubting(v.doubted), value.overflowing(v.overflows).doubting(v.doubted)
+		}
+	case v.keyedByText(key.typ):
+		key = key.overflowing(readAsKey)
+	}
+	return key.doubting(v.doubted), value.overflowing(v.overflows &^ keyedByTaken).doubting(v.doubted)
+}
+
+// onlyKeyText tells whether a key is always a string, of which some are an int for PHP.
+func onlyKeyText(key types.Type) bool {
+	text := false
+	for atom := range key.Atoms() {
+		if !isString(atom) {
+			return false
+		}
+		text = text || mayBecomeInteger(atom)
+	}
+	return text
+}
+
+func (v valued) keyedByText(key types.Type) bool {
+	if !onlyKeyText(key) {
+		return false
+	}
+	for atom := range v.typ.Atoms() {
+		if isArray(atom) || takesIterable(atom) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Analyzer) evaluated(e ast.Expr, mark int) valued {
@@ -370,8 +417,11 @@ func (a *Analyzer) valueOf(e ast.Expr, t types.Type, sources nativeSources, mark
 		return certain(t)
 	}
 	value := normalized(t, a.nativeOf(e, t, sources, mark, s)).doubting(sources.doubted).missing(!a.anyOf(t, isNull) && (sources.missable || a.readsMissable(e, mark)))
-	if mayOverflow(t) {
+	if mayBeBeside(t) {
 		value = value.overflowing(a.overflowsOf(e, mark) | sources.overflows)
+	}
+	if e.Kind() == ast.KindArray && integerDepth(t, outermostKeys) != noIntegerKeys {
+		value = value.overflowing(value.overflows | a.keyedInLiteral(ast.Narrow[ast.Array](e), mark))
 	}
 	return value
 }

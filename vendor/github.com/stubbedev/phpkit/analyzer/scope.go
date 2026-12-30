@@ -51,15 +51,23 @@ type narrowing uint8
 const (
 	unnarrowed narrowing = iota
 	narrowedDirectly
+	narrowedPartlyByOther
 	narrowedByOther
 )
 
 func (n narrowing) joined(other narrowing) narrowing {
-	if n == narrowedDirectly || other == narrowedDirectly {
+	switch low, high := min(n, other), max(n, other); {
+	case low == narrowedDirectly && high == narrowedByOther:
+		return narrowedPartlyByOther
+	case high == narrowedDirectly:
 		return unnarrowed
+	default:
+		return high
 	}
-	return max(n, other)
 }
+
+// byOther tells whether a variable has its type on some way from something else than a test of it.
+func (n narrowing) byOther() bool { return n >= narrowedPartlyByOther }
 
 type variable struct {
 	name string
@@ -90,6 +98,35 @@ type fact struct {
 	truthy    bool
 	narrows   bool
 	path      bool
+	// native is the type of a path as far as PHP itself holds it to one, in the arena of the analyzer.
+	native types.ID
+}
+
+// fact gives the fact that a variable holds what it does, of which it is left open when.
+func (v *variable) fact() fact {
+	return fact{variable: v.name, typ: v.typ, overflows: v.overflows, path: v.path}
+}
+
+// factOf gives the fact that a variable or a path holds what it does.
+func (a *Analyzer) factOf(v *variable) fact {
+	f := v.fact()
+	if v.path && !v.native.IsNil() {
+		f.native = a.arena.Import(v.native).ID()
+	}
+	return f
+}
+
+// widenNative lets what a fact tells natively be a type as well.
+func (a *Analyzer) widenNative(f *fact, native types.Type) {
+	if f.native != 0 {
+		f.native = a.join(a.arena.Type(f.native), native).ID()
+	}
+}
+
+// alsoFrom makes a fact hold for what another one that says the same is from as well.
+func (a *Analyzer) alsoFrom(f, other *fact) {
+	f.overflows |= other.overflows
+	a.widenNative(f, a.arena.Type(other.native))
 }
 
 type guard struct {
@@ -267,7 +304,7 @@ func (s *scope) forgetReading(name string) {
 	}
 	s.vars.dropAs(readsThis, reads)
 	s.dropLinksReading(name, reads)
-	s.forgetRelated(reads)
+	s.forgetRelatedTo(name, reads)
 }
 
 func indexedBy(key, name string) bool {
@@ -416,6 +453,7 @@ func (s *scope) copyFacts(from *scope) {
 	}
 	for _, f := range from.facts {
 		if !f.path && s.find(f.subject) >= 0 && s.find(f.variable) >= 0 {
+			s.vars.names.tell(&f)
 			s.facts = append(s.facts, f)
 		}
 	}
@@ -434,20 +472,24 @@ func (s *scope) forgetPaths(key, property string, forgotten func(rest string) bo
 	}
 	s.vars.names.readingMember(property, s.vars.heldPath(s.dropping(under)))
 	s.dropLinksReadingMember(property, under)
-	s.forgetRelated(under)
+	s.forgetRelatedTo(key, under)
 }
 
 func (s *scope) forgetWhere(forgotten func(key string) bool) {
+	s.forgetPathsWhere(forgotten)
+	s.forgetRelated(forgotten)
+}
+
+func (s *scope) forgetPathsWhere(forgotten func(key string) bool) {
 	s.vars.drop(pathVariable, func(v *variable) bool { return forgotten(v.name) })
 	s.dropLinks(forgotten)
-	s.forgetRelated(forgotten)
 }
 
 // forgetReached forgets the paths a key reaches of which forgotten tells so.
 func (s *scope) forgetReached(key string, forgotten func(key string) bool) {
 	s.dropPathsReading(key, forgotten)
 	s.dropLinksReading(key, forgotten)
-	s.forgetRelated(forgotten)
+	s.forgetRelatedTo(key, forgotten)
 }
 
 func (s *scope) dropPathsReading(key string, dropped func(name string) bool) {
@@ -468,10 +510,22 @@ func (s *scope) dropping(dropped func(name string) bool) func(at int, v *variabl
 	}
 }
 
+// forgetRelatedTo is forgetRelated for what lies under a key or reads what it names.
+func (s *scope) forgetRelatedTo(key string, forgotten func(key string) bool) {
+	s.forgetSetters(forgotten)
+	if len(s.facts) <= searchedFacts || s.vars.names.tellsReading(key) {
+		s.forgetFacts(forgotten)
+	}
+}
+
 func (s *scope) forgetRelated(forgotten func(key string) bool) {
 	s.forgetSetters(forgotten)
+	s.forgetFacts(forgotten)
+}
+
+func (s *scope) forgetFacts(forgotten func(key string) bool) {
 	about, gone := token.TextNone, false
-	s.facts = withoutFacts(s.facts, func(f *fact) bool {
+	s.dropFacts(func(f *fact) bool {
 		if f.subject != about {
 			about, gone = f.subject, forgotten(f.subject)
 		}
@@ -488,7 +542,8 @@ func checksResource(key string) bool {
 
 func (s *scope) forgetStatics() {
 	if !s.vars.manyPaths() && s.vars.count(linkedVariable) <= scannedPaths {
-		s.forgetWhere(readsStatic)
+		s.forgetPathsWhere(readsStatic)
+		s.forgetRelatedToStatics()
 		return
 	}
 	names := s.vars.names
@@ -502,7 +557,14 @@ func (s *scope) forgetStatics() {
 		}
 		s.dropLinksTo(at, readsStatic)
 	}
-	s.forgetRelated(readsStatic)
+	s.forgetRelatedToStatics()
+}
+
+func (s *scope) forgetRelatedToStatics() {
+	s.forgetSetters(readsStatic)
+	if s.vars.names.tellsStatics {
+		s.forgetFacts(readsStatic)
+	}
 }
 
 func (s *scope) forgetMethodResults(object string) {
@@ -579,30 +641,33 @@ func (s *scope) unlink(name string) {
 	if s.vars.count(linkedVariable) > 0 {
 		s.dropLinksTo(s.vars.names.find(name), func(source string) bool { return source == name })
 	}
-	s.facts = withoutFacts(s.facts, func(f *fact) bool { return f.subject == name || f.variable == name })
+	if len(s.facts) <= searchedFacts || s.vars.names.tellsOf(name, asName) {
+		s.dropFacts(func(f *fact) bool { return f.subject == name || f.variable == name })
+	}
 }
 
 func (s *scope) forgetFactsOn(object string) {
-	s.facts = withoutFacts(s.facts, func(f *fact) bool {
+	s.dropFacts(func(f *fact) bool {
 		rest, ok := strings.CutPrefix(f.subject, object)
 		return ok && strings.HasPrefix(rest, pathSeparator)
 	})
 }
 
 // withoutFacts gives the facts that are not gone, of which it asks once for each, in order.
-func withoutFacts(facts []fact, gone func(f *fact) bool) []fact {
+func (s *scope) dropFacts(gone func(f *fact) bool) {
+	s.vars.pool.passedFacts += len(s.facts)
 	kept := 0
-	for i := range facts {
-		if gone(&facts[i]) {
+	for i := range s.facts {
+		if gone(&s.facts[i]) {
 			continue
 		}
 		if kept < i {
-			facts[kept] = facts[i]
+			s.facts[kept] = s.facts[i]
 		}
 		kept++
 	}
-	clear(facts[kept:])
-	return facts[:kept]
+	clear(s.facts[kept:])
+	s.facts = s.facts[:kept]
 }
 
 func learn(facts []fact, subject string, truthy bool, then, otherwise *scope) []fact {
@@ -614,7 +679,9 @@ func learn(facts []fact, subject string, truthy bool, then, otherwise *scope) []
 			continue
 		}
 		if other, ok := otherwise.get(v.name); !ok || other.maybe {
-			facts = append(facts, fact{subject: subject, variable: v.name, typ: v.typ, overflows: v.overflows, truthy: truthy})
+			f := v.fact()
+			f.subject, f.truthy = subject, truthy
+			facts = append(facts, f)
 		}
 	}
 	return facts
@@ -753,7 +820,7 @@ func (a *Analyzer) correlate(facts *factList, x side) {
 		if mine, other := types.Truthiness(subject.typ), types.Truthiness(theirs.typ); mine != types.MaybeTruthy && other != types.MaybeTruthy && mine != other {
 			a.tellers = append(a.tellers, teller{subject: subject.name, truthy: mine == types.AlwaysTruthy, scalar: fixedScalar(subject.typ)})
 		}
-		if subject.typ.IsNil() || isUnknown(theirs.typ) && theirs.typ.Subtracted().IsNil() || types.Equal(subject.typ, theirs.typ) {
+		if subject.typ.IsNil() || isUnknown(theirs.typ) && theirs.typ.Subtracted().IsNil() || types.Equal(subject.typ, theirs.typ) || subject.keyedAlikeBy(theirs.valued) {
 			continue
 		}
 		only := a.onlyIn(subject.typ, theirs.typ)
@@ -781,7 +848,9 @@ func (a *Analyzer) correlate(facts *factList, x side) {
 				return
 			}
 			if t.subject != v.name && (!v.path || t.scalar) {
-				a.addFact(facts, fact{subject: t.subject, variable: v.name, typ: v.typ, overflows: v.overflows, truthy: t.truthy, path: v.path})
+				f := a.factOf(v)
+				f.subject, f.truthy = t.subject, t.truthy
+				a.addFact(facts, f)
 			}
 		}
 	}
@@ -804,7 +873,9 @@ func (a *Analyzer) guardedFacts(facts *factList, guards []guard, x side) {
 				return
 			}
 			if g.subject != v.name && (!v.path || g.tellsPaths || isExclusionKey(v.name) || !shared && pathUnder(v.name, g.subject)) {
-				a.addFact(facts, fact{subject: g.subject, variable: v.name, typ: v.typ, overflows: v.overflows, guard: g.typ, narrows: v.path || shared && !theirs.maybe, path: v.path})
+				f := a.factOf(v)
+				f.subject, f.guard, f.narrows = g.subject, g.typ, v.path || shared && !theirs.maybe
+				a.addFact(facts, f)
 			}
 		}
 	}
@@ -812,7 +883,7 @@ func (a *Analyzer) guardedFacts(facts *factList, guards []guard, x side) {
 
 func (a *Analyzer) addFact(facts *factList, f fact) {
 	oldest, held := 0, 0
-	for i := facts.after(f, noFact); i != noFact; i = facts.after(f, i) {
+	for i := a.firstAbout(facts, f); i != noFact; i = facts.after(f, i) {
 		known := &facts.facts[i]
 		if held++; held == 1 {
 			oldest = i
@@ -821,10 +892,11 @@ func (a *Analyzer) addFact(facts *factList, f fact) {
 		case !types.Equal(known.typ, f.typ):
 			continue
 		case f.guard.IsNil(), a.check.Contains(known.guard, f.guard):
-			known.overflows |= f.overflows
+			a.alsoFrom(known, &f)
 			return
 		case a.check.Contains(f.guard, known.guard):
-			known.guard, known.overflows = f.guard, known.overflows|f.overflows
+			known.guard = f.guard
+			a.alsoFrom(known, &f)
 			return
 		}
 	}
@@ -834,8 +906,16 @@ func (a *Analyzer) addFact(facts *factList, f fact) {
 	if facts.full() {
 		return
 	}
-	a.names.tell(f.subject)
+	a.names.tell(&f)
 	facts.append(f)
+}
+
+// firstAbout gives the first fact about what f is about, or noFact.
+func (a *Analyzer) firstAbout(facts *factList, f fact) int {
+	if len(facts.facts) > searchedFacts && (!a.names.tellsOf(f.variable, asName) || !a.names.tellsOf(f.subject, asSubject)) {
+		return noFact
+	}
+	return facts.after(f, noFact)
 }
 
 func (a *Analyzer) addFacts(s *scope, learned []fact) {
@@ -858,11 +938,13 @@ func zeroed[T any](buf []T, n int) []T {
 }
 
 func (a *Analyzer) joinFacts(own, other *scope) []fact {
+	alike := alikeFacts(own.facts, other.facts)
 	facts, held := own.facts, len(own.facts)
 	matched := zeroed(a.matched, held)
 	a.matched = matched
-	next, ours, asked := 0, a.listed.over(facts), factGivers{held: other, other: own}
-	for at, f := range other.facts {
+	next, ours, asked := alike, a.listed.over(facts), factGivers{held: other, other: own}
+	for at := alike; at < len(other.facts); at++ {
+		f := other.facts[at]
 		if i := ours.matching(f, next); i != noFact {
 			next = i + 1
 			if matched[i] == 0 {
@@ -872,9 +954,10 @@ func (a *Analyzer) joinFacts(own, other *scope) []fact {
 			facts = append(facts, f)
 		}
 	}
-	joined := facts[:0]
+	joined := facts[:alike]
 	asked = factGivers{held: own, other: other}
-	for at, f := range facts[:held] {
+	for at := alike; at < held; at++ {
+		f := facts[at]
 		i := int(matched[at]) - 1
 		switch {
 		case i == noFact && !a.outlivesJoin(f, &asked):
@@ -883,7 +966,7 @@ func (a *Analyzer) joinFacts(own, other *scope) []fact {
 			f.typ = a.arena.WithoutPrefix(f.typ)
 		}
 		if i != noFact {
-			f.overflows |= other.facts[i].overflows
+			a.alsoFrom(&f, &other.facts[i])
 		}
 		joined = append(joined, f)
 	}
@@ -898,6 +981,16 @@ func (a *Analyzer) joinFacts(own, other *scope) []fact {
 		a.addFact(all, f)
 	}
 	return all.facts
+}
+
+// alikeFacts gives how many facts two lists start with that are the same, as those do that
+// were known before the ways parted.
+func alikeFacts(x, y []fact) int {
+	n := 0
+	for n < len(x) && n < len(y) && x[n] == y[n] {
+		n++
+	}
+	return n
 }
 
 // factGivers are the scope that holds a fact and the one it is joined with, and
@@ -974,13 +1067,16 @@ func (a *Analyzer) guarded(s *scope, at int, t types.Type) {
 		a.followLinks(s, at)
 		return
 	}
+	if !s.vars.names.tells(at) {
+		return
+	}
 	a.enforceAbout(s, s.vars.at(at).name, func(f *fact) bool { return !f.guard.IsNil() && a.check.Contains(f.guard, t) })
 }
 
 func (a *Analyzer) enforce(s *scope, i int, f fact) {
 	switch {
 	case i < 0 && f.path:
-		s.narrowPath(f.variable, documented(f.typ).overflowing(f.overflows))
+		s.narrowPath(f.variable, normalized(f.typ, a.arena.Type(f.native)).overflowing(f.overflows))
 	case i < 0:
 	case s.vars.at(i).maybe:
 		a.learnedFrom(s, i, s.vars.at(i).learned(f.typ).overflowing(f.overflows))
@@ -991,6 +1087,9 @@ func (a *Analyzer) enforce(s *scope, i int, f fact) {
 
 func (a *Analyzer) unsetName(name string, s *scope) {
 	s.replacing(name, func() {
+		if s.sharesSlot(name) {
+			s.detach(name)
+		}
 		s.replaceSlots(name)
 		a.replaceObject(name, s)
 		s.letGo(name)
@@ -1073,6 +1172,14 @@ func (a *Analyzer) absorbWith(origin mixedOrigin, dst, src *scope) {
 	a.mixedOrigin = outer
 }
 
+// absorbEarlier joins a scope with what was held at the same place when it was read before. That is
+// no other way to it, so that nothing in it tells which value a variable has.
+func (a *Analyzer) absorbEarlier(dst, earlier *scope) {
+	a.sameWay = true
+	a.absorb(dst, earlier)
+	a.sameWay = false
+}
+
 func (a *Analyzer) absorb(dst, src *scope) {
 	defer a.arena.Relate().Done()
 	defer a.check.Relate().Done()
@@ -1114,6 +1221,7 @@ func (a *Analyzer) absorb(dst, src *scope) {
 		src.closeLinks(dst)
 	}
 	j := a.pairUp(dst, src)
+	j.narrows = j.narrows || a.sameWay
 	a.joinLinks(j)
 	dst.facts = a.joinFacts(dst, src)
 	if !j.narrows {

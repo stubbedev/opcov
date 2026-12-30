@@ -14,6 +14,8 @@ type forLambda struct {
 	closureThis   types.Type
 	closureScope  codex.Class
 	closureParams []types.Type
+	// closureBeside is what the arguments for the parameters may be beside their types.
+	closureBeside lambdaBeside
 	closurePlace  lambdaPlace
 	itemPlace     lambdaPlace
 	closureReturn types.Type

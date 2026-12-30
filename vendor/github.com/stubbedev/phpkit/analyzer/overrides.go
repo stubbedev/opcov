@@ -2,7 +2,6 @@ package analyzer
 
 import (
 	"cmp"
-	"iter"
 	"slices"
 	"strings"
 
@@ -138,8 +137,8 @@ func addName(names []string, name string) []string {
 	return append(names, name)
 }
 
-func addNames(names []string, added iter.Seq[string]) []string {
-	for name := range added {
+func addNames(names, added []string) []string {
+	for _, name := range added {
 		names = addName(names, name)
 	}
 	return names

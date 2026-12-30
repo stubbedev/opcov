@@ -669,13 +669,17 @@ func (w *writeFlow) returnStmt(value ast.Expr) {
 }
 
 func (w *writeFlow) jump(kind flowKind, levels ast.Expr) {
-	depth := uint32(1)
+	w.add(flowNode{kind: kind, slot: w.a.jumpDepth(levels, w.src())})
+}
+
+// jumpDepth tells how many loops and switches a break or continue goes through.
+func (a *Analyzer) jumpDepth(levels ast.Expr, src string) uint32 {
 	if lit, ok := ast.As[ast.Literal](levels); ok {
-		if t := codex.LiteralType(w.a.arena, lit, w.src()); isIntLit(t) && t.IntValue() > 0 {
-			depth = uint32(t.IntValue())
+		if t := codex.LiteralType(a.arena, lit, src); isIntLit(t) && t.IntValue() > 0 {
+			return uint32(t.IntValue())
 		}
 	}
-	w.add(flowNode{kind: kind, slot: depth})
+	return 1
 }
 
 func (w *writeFlow) unset(target ast.Expr) {

@@ -496,6 +496,10 @@ func (t Type) walked(visit func(Type) bool, r reach, s *shared) {
 	if t.IsNil() {
 		return
 	}
+	if r == heldValues && heldFields(t.Kind()) == 0 {
+		visit(t)
+		return
+	}
 	if _, ok := s.seen(t); ok {
 		return
 	}

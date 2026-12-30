@@ -148,9 +148,15 @@ func (a *Analyzer) held(e ast.Expr, s *scope) ast.Expr {
 	return e
 }
 
+// mostHeldThrough is how many variables one after the other are followed to the call that the first
+// was assigned from.
+const mostHeldThrough = 32
+
+// heldThrough tells whether the call that a variable is assigned leads back to it through what
+// others were assigned, or through too many of them to follow.
 func (a *Analyzer) heldThrough(origin ast.Expr, name string, s *scope) bool {
 	e := origin
-	for {
+	for range mostHeldThrough {
 		for e.Kind() == ast.KindMethodCall {
 			e = ast.Narrow[ast.MethodCall](e).Object()
 		}
@@ -168,6 +174,7 @@ func (a *Analyzer) heldThrough(origin ast.Expr, name string, s *scope) bool {
 		}
 		e = held.origin
 	}
+	return true
 }
 
 func (a *Analyzer) linkOf(object ast.Expr, k int, s *scope) (Link, bool) {

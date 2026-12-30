@@ -505,7 +505,7 @@ func (r *classReader) join(at int, value valued) {
 			t = a.arena.Flattened(t, depth)
 		}
 	}
-	overflows, doubted, missable := s.overflows|value.overflows&overflowsTyped, s.doubted || value.doubted, s.missable || value.missable
+	overflows, doubted, missable := s.overflows|value.overflows&besideTyped, s.doubted || value.doubted, s.missable || value.missable
 	if at == r.members[s.member].first && r.members[s.member].Kind() == symbols.Method && onlyBool(before, value.typ) {
 		t, doubted = value.typ, true
 	}

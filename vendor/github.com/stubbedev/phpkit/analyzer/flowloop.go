@@ -13,6 +13,11 @@ import (
 const (
 	widenAfter = 2
 	maxPasses  = 6
+
+	// narrowsUntil is the last round after which a loop may know more than before it. From then on
+	// what its variables may hold only grows and what they tell of each other only shrinks, as two
+	// rounds that undo each other would go on without end.
+	narrowsUntil = widenAfter + 1
 )
 
 type exit struct {
@@ -50,6 +55,9 @@ type exit struct {
 	// overlaid tells that a foreach in the body puts its own keys or items in a variable
 	// of this one.
 	overlaid bool
+	// rearranged tells that the body writes to what a foreach goes over otherwise than to the
+	// item at hand, so that its items need not be those the loop came by.
+	rearranged bool
 	// primed tells that the body is walked for the first time, with what was there before the
 	// loop, only to learn what it leaves for the next walk.
 	primed bool
@@ -125,12 +133,13 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 	head, resumed := a.keptHead(reading, start)
 	if resumed {
 		a.exits[len(a.exits)-1].once = false
-		if !a.rereads.exact(reading) {
+		if a.rereads.widens(reading) {
 			first = widenAfter
 		}
 		iterates = iterates || a.entersAlways(st, start)
 	} else {
 		a.rereads.again(reading)
+		a.rereads.forgetWidened(reading)
 		primed := a.clone(start)
 		a.quiet++
 		a.exits[len(a.exits)-1].primed = true
@@ -184,11 +193,11 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 			}
 		}
 		next = a.rejoin(start, back)
+		var widened []variable
 		if round >= widenAfter {
-			mark := len(a.widenedFrom)
-			a.widen(next, head)
-			a.widenFacts(next, start, a.widenedFrom[mark:])
-			a.widenedFrom = a.widenedFrom[:mark]
+			widened = a.widen(next, head, round)
+			a.widenFacts(next, start, widened)
+			next.limitFacts(head, round)
 		}
 		final := &a.exits[len(a.exits)-1].final
 		settled := *final || !more && (a.same(head, next) || resumed && !a.rereads.exact(reading) && a.knowsNoMore(head, next))
@@ -196,8 +205,13 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 			settled = a.generalizeUnsettled(next, head) && !more
 		}
 		if settled && (*final || !a.unrollsInFinalWalk(deferred)) {
-			a.keepHead(reading, start, next, round <= widenAfter && !a.exits[len(a.exits)-1].once)
+			ended := &a.exits[len(a.exits)-1]
+			widens := round > widenAfter || a.rereads.widens(reading)
+			a.keepHead(reading, start, next, !ended.once && (!widens || ended.resumesWidened(next)))
 			break
+		}
+		for i := range widened {
+			a.rereads.noteWidened(reading, widened[i].name)
 		}
 		a.issues, a.flow.thrown, a.flow.points = a.issues[:issues], a.flow.thrown[:thrown], a.flow.points[:points]
 		a.release(out)
@@ -239,6 +253,13 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 	}
 }
 
+// resumesWidened tells whether a loop for which something was widened may go on from what it settled
+// on when it is read again, which it does not where the items it takes were widened as well, nor
+// where anything may refer to what was.
+func (e *exit) resumesWidened(settled *scope) bool {
+	return e.swept.IsNil() && len(e.shared) == 0 && settled.references.live() == 0
+}
+
 // sweepWritten adds what the body of a foreach leaves in what it goes over to the items
 // it takes, where PHP goes on to those that are written on the way. It tells whether that
 // is news.
@@ -269,10 +290,29 @@ func (a *Analyzer) sweptWritten(target ast.Expr, s *scope) {
 		if f, ok := ast.As[ast.Foreach](e.stmt); ok && !f.ByRef() && s.references.live() > 0 && a.sameState(f.Subject(), whole) {
 			a.keepSweptItems(e, f.Subject(), s)
 		}
+		if f, ok := ast.As[ast.Foreach](e.stmt); ok && a.sameState(itemRoot(f.Subject()), target) {
+			e.rearranged = e.rearranged || a.rearranges(e, f, whole)
+		}
 		if subject, ok := a.sweeping(e.stmt); ok && e.swept.IsNil() && a.sameState(itemRoot(subject), target) {
 			e.swept = subject
 		}
 	}
+}
+
+// rearranges tells whether a write to what a foreach goes over, or to something in or around it,
+// is to another item than the one at hand. One by reference still comes to those that are added.
+func (a *Analyzer) rearranges(e *exit, f ast.Foreach, target ast.Expr) bool {
+	for d, ok := ast.As[ast.ArrayDimFetch](target); ok; d, ok = ast.As[ast.ArrayDimFetch](d.Array()) {
+		if !a.sameState(d.Array(), f.Subject()) {
+			continue
+		}
+		if d.Dim().IsNil() {
+			return !f.ByRef()
+		}
+		at, known := a.stateKey(d.Expr())
+		return !known || at != e.dim
+	}
+	return true
 }
 
 // keepSweptItems notes what refers to items of what a foreach goes over, before its variable is
@@ -316,10 +356,14 @@ func (a *Analyzer) goesOver(subject ast.Expr, r *slotReference, s *scope) bool {
 }
 
 // sweptMade notes that a reference makes an item, which a foreach by reference over the
-// array comes to as well.
+// array comes to as well and one by value does not.
 func (a *Analyzer) sweptMade(r *slotReference, s *scope) {
 	for i := range a.exits[a.fn.exits:] {
 		e := &a.exits[a.fn.exits+i]
+		if f, ok := ast.As[ast.Foreach](e.stmt); ok && !f.ByRef() && !e.rearranged {
+			e.rearranged = a.goesOver(f.Subject(), r, s)
+			continue
+		}
 		if subject, ok := a.sweeping(e.stmt); ok && e.swept.IsNil() && a.goesOver(subject, r, s) {
 			e.swept = subject
 		}
@@ -532,13 +576,16 @@ func (a *Analyzer) iterationTakes(f ast.Foreach, target ast.Expr) bool {
 
 func (a *Analyzer) iterationWritten(st ast.Stmt, e *exit, back *scope) iteration {
 	f, ok := ast.As[ast.Foreach](st)
-	if !ok || back.exited || e.overlaid || !a.narrowable(f.Subject()) || a.itemAnnotated(e.element) {
+	if !ok || back.exited || e.overlaid || e.rearranged || !a.narrowable(f.Subject()) || a.itemAnnotated(e.element) {
 		return iteration{}
 	}
 	if f.ByRef() {
 		return iteration{value: back.replacedItem(e.element)}
 	}
 	if e.dim == token.TextNone {
+		if _, known := back.get(a.pathKey(f.Subject())); !known {
+			return iteration{}
+		}
 		element, _ := back.iterated(e.element)
 		return iteration{value: element}
 	}
@@ -587,7 +634,7 @@ func (a *Analyzer) narrower(broad, narrow types.Type) types.Type {
 }
 
 func (a *Analyzer) rewrite(f ast.Foreach, before, written iteration, s *scope) {
-	if written.key.typ.IsNil() {
+	if written.key.typ.IsNil() || written.key.overflows&takenFromKey != 0 {
 		written.key = before.key
 	}
 	if written.value.typ.IsNil() || types.Equal(before.key.typ, written.key.typ) && types.Equal(before.value.typ, written.value.typ) {
@@ -806,14 +853,10 @@ func (a *Analyzer) enter(cond ast.Expr, s *scope) (*scope, tested) {
 	if s.exited {
 		return a.clone(s), tested{decision: undecidable}
 	}
-	held := a.expr(cond, s)
+	held, end := a.test(cond, s)
 	condition := tested{decision: a.truthAfter(cond), held: held, checked: a.checked(cond)}
-	body := a.clone(s)
 	untracked := a.untrackedItems(cond, s, looping)
-	a.narrow(cond, body, true)
-	a.quiet++
-	a.narrow(cond, s, false)
-	a.quiet--
+	body := a.parted(cond, end, s)
 	a.forgetUntracked(untracked, body, s)
 	switch {
 	case a.excludeDocumented(condition.decision, body, s):
@@ -900,32 +943,41 @@ func (a *Analyzer) alike(x, y *scope, links func(x, y uint32) bool) bool {
 	return true
 }
 
-func (a *Analyzer) widen(next, head *scope) {
+// widen makes what a round of a loop changes change only a limited number of times more, and gives
+// what it did that for as it was before, until it is asked again.
+func (a *Analyzer) widen(next, head *scope, round int) []variable {
+	a.widenedFrom = a.widenedFrom[:0]
+	pass := a.widenedPass
+	if round > narrowsUntil {
+		pass = a.grownPass
+	}
 	next.keepSetters(head)
 	for i, v := range next.vars.apart(&head.vars) {
 		switch j := head.find(v.name); {
 		case j >= 0:
-			widened := head.vars.at(j).with(v.valued, a.widenedPass)
+			widened := a.together(head.vars.at(j).valued, v.valued, pass)
 			if widened.typ != v.typ {
 				a.widenedFrom = append(a.widenedFrom, *v)
 			}
 			next.vars.edit(i).valued = widened
 		case v.path && !isExclusionKey(v.name):
+			a.widenedFrom = append(a.widenedFrom, *v)
 			next.vars.remove(i)
 		}
 	}
 	a.settleReferences(next)
+	return a.widenedFrom
 }
 
 // widenFacts makes the facts that tell the values of the loop from those before it
 // tell the widened ones, as joining them in another round does.
 func (a *Analyzer) widenFacts(s, start *scope, from []variable) {
 	for _, v := range from {
-		held := s.surely(v.name)
-		if held.IsNil() {
+		held, ok := s.get(v.name)
+		if !ok || held.maybe || held.typ.IsNil() {
 			continue
 		}
-		was, now := a.gained(v.typ, held, start.surely(v.name))
+		was, now := a.gained(v.typ, held.typ, start.surely(v.name))
 		for i := range s.facts {
 			f := &s.facts[i]
 			if f.subject == v.name && !f.guard.IsNil() && types.Equal(f.guard, was) {
@@ -934,9 +986,11 @@ func (a *Analyzer) widenFacts(s, start *scope, from []variable) {
 			switch {
 			case f.variable != v.name || f.typ.IsNil():
 			case types.Equal(f.typ, v.typ):
-				f.typ = held
+				f.typ = held.typ
+				a.widenNative(f, held.native)
 			case types.Equal(f.typ, was):
 				f.typ = now
+				a.widenNative(f, held.native)
 			}
 		}
 	}
@@ -963,6 +1017,14 @@ func (a *Analyzer) widenedPass(before, after types.Type) types.Type {
 		return a.arena.WithoutPrefix(after)
 	}
 	return a.widened(before, after)
+}
+
+// grownPass is widenedPass for a round that takes back nothing of what the one before it gave.
+func (a *Analyzer) grownPass(before, after types.Type) types.Type {
+	if after.IsNil() {
+		return after
+	}
+	return a.widenedPass(before, a.join(before, after))
 }
 
 func (a *Analyzer) widened(before, after types.Type) types.Type {

@@ -2,7 +2,6 @@ package codex
 
 import (
 	"cmp"
-	"fmt"
 	"iter"
 	"maps"
 	"slices"
@@ -16,7 +15,6 @@ import (
 	"github.com/stubbedev/phpkit/hostfs"
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/names"
-	"github.com/stubbedev/phpkit/parser"
 	"github.com/stubbedev/phpkit/project"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
@@ -24,7 +22,6 @@ import (
 )
 
 const (
-	errSupplied  = "codex: parsing the supplied source of %s at %s: %v"
 	ownClass     = -1
 	keyBuffer    = 128
 	parentsChunk = 256
@@ -56,7 +53,6 @@ type declarations struct {
 	version      token.Version
 	supplying    bool
 	supplies     []string
-	supplied     map[string]*File
 	files        map[string]source
 	// sorted is the keys of files, until one is added or taken out.
 	sorted     atomic.Pointer[[]string]
@@ -124,7 +120,7 @@ func (c *Codebase) SupplyClasses(s project.ClassSource) {
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	c.d.forget()
-	c.d.index.SupplyClasses(s)
+	c.d.index.SupplyClasses(s, scanSupplied)
 	c.d.supplying = s != nil
 	c.d.retrySupply(nil)
 }
@@ -134,7 +130,6 @@ func (c *declarations) retrySupply(changed []string) []string {
 		changed = c.invalidate(key, changed)
 	}
 	c.supplies = c.supplies[:0]
-	clear(c.supplied)
 	return changed
 }
 
@@ -351,32 +346,16 @@ func (c *declarations) anonymous(name, path string, start uint32) (ClassLike, bo
 }
 
 func (c *declarations) suppliedFile(name, path string) (*File, bool) {
-	src, ok := c.index.Supplied(path)
+	supplied, ok := c.index.SuppliedFile(path)
 	if !ok {
 		return nil, false
 	}
 	c.supplies = append(c.supplies, classKey(name))
-	key := hostfs.Key(path)
-	if f, ok := c.supplied[key]; ok {
-		return f, true
-	}
-	f, err := scanSupplied(path, src, c.version)
-	if err != nil {
-		panic(fmt.Sprintf(errSupplied, name, path, err))
-	}
-	if c.supplied == nil {
-		c.supplied = map[string]*File{}
-	}
-	c.supplied[key] = f
-	return f, true
+	return supplied.(*File), true
 }
 
-func scanSupplied(path, src string, version token.Version) (*File, error) {
-	var f *File
-	err := parser.Inspect(src, version, func(t *ast.File) {
-		names.Inspect(t, src, func(resolved *names.Table) { f = Scan(path, t, src, resolved, symbols.Build(t, src, resolved)) })
-	})
-	return f, err
+func scanSupplied(path, src string, tree *ast.File, resolved *names.Table, table *symbols.Table) project.SuppliedFile {
+	return Scan(path, tree, src, resolved, table)
 }
 
 // Builtins is the file that declares what PHP and its extensions define.

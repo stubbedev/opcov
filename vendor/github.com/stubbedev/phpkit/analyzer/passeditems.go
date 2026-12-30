@@ -42,6 +42,15 @@ var (
 	}
 )
 
+// itemsHandedOn gives the arguments of which a function gives items, from the first to the end.
+func itemsHandedOn(name string, args int) (first, end int) {
+	if itemTakenOut[name] {
+		return 0, min(1, args)
+	}
+	run := itemsPassedOn[name]
+	return run.first, min(run.end, args)
+}
+
 func (a *Analyzer) handsOnPart(value ast.Expr) bool {
 	return value.Kind() == ast.KindTernary || value.Kind() == ast.KindBinary ||
 		a.passesThrough(value, a.handsOnPart, func(name string, args ast.Nodes[ast.Arg]) bool { return itemsPassedOn[name].part && args.Len() > 1 })

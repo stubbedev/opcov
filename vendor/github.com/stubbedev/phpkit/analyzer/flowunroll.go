@@ -282,7 +282,8 @@ func (a *Analyzer) beyondKeys(f ast.Foreach, iterated valued, body, ends *scope,
 		}
 		a.absorb(body, back)
 		if round >= widenAfter {
-			a.widen(back, head)
+			a.widen(back, head, round)
+			back.limitFacts(head, round)
 		}
 		settled := a.same(head, back)
 		if !settled && !a.goesOn(reading, round) {
@@ -390,10 +391,11 @@ func (a *Analyzer) entered(st ast.Stmt, s *scope) *scope {
 	if !ok || !a.narrowable(f.Subject()) {
 		return start
 	}
+	iterated := a.exits[len(a.exits)-1].iterated
 	if !f.ByRef() {
-		a.leaveIterable(f.Subject(), start)
+		iterated = a.leaveIterable(f.Subject(), iterated, start)
 	}
-	if held := a.quietly(f.Subject(), start).typ; !held.IsNil() && a.allOf(held, isArray) && !a.allOf(held, types.Type.NonEmpty) {
+	if !iterated.IsNil() && a.allOf(iterated, isArray) && !a.allOf(iterated, types.Type.NonEmpty) {
 		a.refineNonEmpty(f.Subject(), start)
 	}
 	for d, ok := ast.As[ast.ArrayDimFetch](f.Subject()); ok && a.narrowable(d.Array()); d, ok = ast.As[ast.ArrayDimFetch](d.Array()) {
@@ -402,19 +404,21 @@ func (a *Analyzer) entered(st ast.Stmt, s *scope) *scope {
 	return start
 }
 
-// leaveIterable leaves out what a loop cannot go over, nor over an item of it: PHP runs no body
-// for null and for a scalar, reads null from them, and only text from a string.
-func (a *Analyzer) leaveIterable(subject ast.Expr, start *scope) {
-	if held := a.quietly(subject, start).typ; a.anyOf(held, withoutItems) && !a.allOf(held, withoutItems) {
-		a.refine(subject, start, refinement{removed: a.arena.Union(a.arena.Null(), a.arena.Scalar())})
+// leaveIterable leaves out what a loop cannot go over, nor over an item of it, and gives what is
+// left: PHP runs no body for null and for a scalar, reads null from them, and only text from a
+// string.
+func (a *Analyzer) leaveIterable(subject ast.Expr, held types.Type, start *scope) types.Type {
+	if !a.anyOf(held, withoutItems) || a.allOf(held, withoutItems) {
+		return held
 	}
+	a.refine(subject, start, refinement{removed: a.arena.Union(a.arena.Null(), a.arena.Scalar())})
+	return a.filter(held, func(atom types.Type) bool { return !withoutItems(atom) })
 }
 
 // leaveAccessible leaves out what has no items to loop over, among it an object that throws
 // when it is asked for one.
 func (a *Analyzer) leaveAccessible(container ast.Expr, start *scope) {
-	a.leaveIterable(container, start)
-	if a.anyOf(a.quietly(container, start).typ, a.throwsOnOffset) {
+	if a.anyOf(a.leaveIterable(container, a.quietly(container, start).typ, start), a.throwsOnOffset) {
 		a.refine(container, start, refinement{to: a.offsetContainers(false)})
 	}
 }

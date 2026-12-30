@@ -53,6 +53,7 @@ type Analyzer struct {
 	strictTypes     bool
 	fn              function
 	connected       []ast.Binary
+	operandRuns     []operandRun
 	untracked       []untrackedItem
 	templates       *templateFrame
 	spareTemplates  []*templateFrame
@@ -86,6 +87,7 @@ type Analyzer struct {
 	places          map[string]int
 	marked          []bool
 	doubles         []doubledVariable
+	sameWay         bool
 	propagations    propagations
 	apart           map[typePair]types.Type
 	ruledOutBy      map[typePair]bool
@@ -155,9 +157,10 @@ type Analyzer struct {
 	failsOnly        map[codex.Member]bool
 	spareDemandWalks []*demandWalk
 	lasting          []lastingPath
-	neverNullAsked   []string
+	lossBuffers      lossBuffers
 	staticUses       staticUses
 	bodyUses         bodyUses
+	resultsKept      resultsKept
 	classesWritten   map[string]string
 	lambdaHeld       []types.Type
 	laterWrites      []implicitWrite
@@ -208,6 +211,7 @@ type Analyzer struct {
 	bodiless         map[*codex.File]struct{}
 	asks             asks
 	shared           *Inferences
+	following        *bodyChain
 	collected        map[string]*collectedFile
 	pure             map[callableKey]bool
 	writers          map[callableKey]bool
@@ -338,7 +342,7 @@ func New(cb *codex.Codebase, cfg Config) *Analyzer {
 		cb: cb, check: types.NewChecker(cb), arena: types.NewArena(), arrayDepths: map[types.Type]int{}, recording: recorder{staged: types.NewArena()}, cases: closedClasses{cb: cb},
 		severities: cfg.Severities, enabled: cfg.enabled(), strict: cfg.Strict, features: cfg.Features, hooks: newHooks(withBuiltins(cfg.extensions())),
 		printfFormats: map[string]printfFormat{}, shapes: map[string]propertyShape{}, expanded: map[types.Type]types.Type{}, apart: map[typePair]types.Type{}, ruledOutBy: map[typePair]bool{}, places: map[string]int{}, joinedPairs: map[[2]valued]valued{}, postponedIn: map[postponedValue]struct{}{}, mirroredTypes: map[mirroring]types.Type{}, asserting: newAssertingCalls(), keysSeen: map[types.Type]ast.Span{}, manyKeysSeen: map[types.Type]ast.Span{}, keyPlaces: map[types.Type]int{}, called: map[calledKey]calledExit{}, signatures: map[paramsKey][]parameter{},
-		calleeWrites: map[calleeKey]calleeWrites{}, losses: map[string]*propertyLosses{}, lone: map[string]loneParameters{}, demands: map[demandsKey][]demanded{}, surelyReturns: map[demandsKey]bool{}, privateFollows: map[followsKey][]string{}, askingObject: map[codex.Member]bool{}, askedByPHP: map[codex.Member][]demanded{}, failsOnly: map[codex.Member]bool{}, staticUses: staticUses{places: map[staticKey]int32{}}, bodyUses: bodyUses{bodies: map[readBody]usesOfBody{}, names: newNumbering()}, classesWritten: map[string]string{}, kindsApart: map[taking]kindsApart{}, declaredNames: newNumbering(), useNames: newNumbering(), leading: newNumbering(), propertyNames: propertyNames{numbering: newNumbering()}, calledNames: newNumbering(), methodUses: newMethodUses(), passedUses: passedUses{places: map[codex.Param]int{}}, leaked: map[codex.Code][]string{}, ranHooks: map[codex.Code]ranHook{}, setterUntolds: map[string]codex.BodyFlags{}, followedReturns: map[followedKey]types.Type{}, followedKeys: map[followedKey]*yieldedKeys{}, given: map[followedKey]*givenValues{}, foreign: foreignCode{known: map[followedKey]foreignRun{}, reaches: map[string]bool{}, destructible: map[string]spread{}}, kept: map[propertyKey]handling{}, lambdasGiven: map[lambdaKey]*givenValues{},
+		calleeWrites: map[calleeKey]calleeWrites{}, losses: map[string]*propertyLosses{}, lone: map[string]loneParameters{}, demands: map[demandsKey][]demanded{}, surelyReturns: map[demandsKey]bool{}, privateFollows: map[followsKey][]string{}, askingObject: map[codex.Member]bool{}, askedByPHP: map[codex.Member][]demanded{}, failsOnly: map[codex.Member]bool{}, staticUses: staticUses{places: map[staticKey]int32{}}, bodyUses: bodyUses{bodies: map[readBody]usesOfBody{}, names: newNumbering()}, resultsKept: resultsKept{calls: map[ast.NodeID]resultClasses{}}, classesWritten: map[string]string{}, kindsApart: map[taking]kindsApart{}, declaredNames: newNumbering(), useNames: newNumbering(), leading: newNumbering(), propertyNames: propertyNames{numbering: newNumbering()}, calledNames: newNumbering(), methodUses: newMethodUses(), passedUses: passedUses{places: map[codex.Param]int{}}, leaked: map[codex.Code][]string{}, ranHooks: map[codex.Code]ranHook{}, setterUntolds: map[string]codex.BodyFlags{}, followedReturns: map[followedKey]types.Type{}, followedKeys: map[followedKey]*yieldedKeys{}, given: map[followedKey]*givenValues{}, foreign: foreignCode{known: map[followedKey]foreignRun{}, reaches: map[string]bool{}, destructible: map[string]spread{}}, kept: map[propertyKey]handling{}, lambdasGiven: map[lambdaKey]*givenValues{},
 		pragmas: pragmas{tools: cfg.Pragmas}, patterns: map[string]*pcre.Pattern{}, matchShapes: map[matchedShape]types.Type{}, analysed: cfg.Analysed, collected: map[string]*collectedFile{}, lowerNames: map[string]loweredName{}, handedDown: map[inheritedCheck][]codex.Lookup{}, usersOf: map[string][]codex.TraitUser{},
 		load: cfg.Load, shared: cfg.Inferences, asks: asks{tell: cfg.Asked, told: map[fileAsk]struct{}{}}, loaded: map[string]Input{}, bodiless: map[*codex.File]struct{}{}, leastTwins: leastTwins, extenders: cfg.Extenders,
 	}
@@ -377,6 +381,10 @@ func (a *Analyzer) Inspect(in Input, dst *types.Arena) Result {
 
 // InspectUses is Inspect for a caller that is going to ask what the code uses.
 func (a *Analyzer) InspectUses(in Input, dst *types.Arena) Result { return a.inspect(in, dst, true) }
+
+// Unsettled tells how often a loop, or a jump back, of the files analysed so far still changed what
+// is known after its last round. Variables whose types it changed hold any value of their kinds then.
+func (a *Analyzer) Unsettled() int { return a.unsettled }
 
 func (a *Analyzer) inspect(in Input, dst *types.Arena, traced bool) Result {
 	a.normalize(dst)
@@ -682,7 +690,7 @@ func (a *Analyzer) declaration(n ast.Node, s *scope) bool {
 	if a.quiet > 0 || a.fn.followed {
 		return true
 	}
-	outer := a.otherVersion
+	outer, constants := a.otherVersion, a.inheritConstants(s)
 	a.otherVersion = outer || a.infersAsPsalm() && a.releasesReaching(s).only
 	switch {
 	case declaresFunction:
@@ -691,7 +699,7 @@ func (a *Analyzer) declaration(n ast.Node, s *scope) bool {
 		a.unknownAncestors(decl.Span, s)
 		a.classDecl(n, decl)
 	}
-	a.otherVersion = outer
+	a.otherVersion, a.constants = outer, a.constants[:constants]
 	return true
 }
 

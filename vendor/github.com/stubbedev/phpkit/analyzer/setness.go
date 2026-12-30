@@ -494,6 +494,9 @@ func (a *Analyzer) offsetPresence(container, key types.Type) presence {
 }
 
 func (a *Analyzer) atomPresence(container, key types.Type) presence {
+	if isArray(container) && container.Kind() != types.KindShape && container.Value().Kind() == types.KindNever {
+		return absent
+	}
 	switch container.Kind() {
 	case types.KindNull:
 		return absent

@@ -156,7 +156,8 @@ func computesValue(write ast.Node) bool {
 }
 
 func (w *passedWalk) called(site bodySite, param codex.Param, call ast.MethodCall) {
-	classes, ok := w.a.classesOf(param.Type())
+	var fewClasses [fewTargets]codex.Class
+	classes, ok := w.a.classesOf(param.Type(), fewClasses[:0])
 	var few [fewTargets]declared
 	targets, named := methodsNamed(classes, call.Name(), site.src.Text, few[:0])
 	if !ok || !named {
@@ -224,11 +225,10 @@ func (w *passedWalk) pass(object passedObject) {
 	w.own.computed = w.own.computed.with(next.computed)
 }
 
-func (a *Analyzer) classesOf(declared types.Type) ([]codex.Class, bool) {
+func (a *Analyzer) classesOf(declared types.Type, classes []codex.Class) ([]codex.Class, bool) {
 	if declared.IsNil() {
 		return nil, false
 	}
-	classes := make([]codex.Class, 0, declared.NumAtoms())
 	for atom := range declared.Atoms() {
 		if atom.Kind() == types.KindNull {
 			continue

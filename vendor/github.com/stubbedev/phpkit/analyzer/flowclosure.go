@@ -21,8 +21,10 @@ type closureSite struct {
 	escapes   bool
 	generates bool
 	// atOnce tells that the closure is called where it is written, and nowhere else.
-	atOnce   bool
-	given    bool
+	atOnce bool
+	given  bool
+	// opened tells that such code as opens the scope can run before the closure is done with.
+	opened   bool
 	span     ast.Span
 	params   []types.Type
 	captures []written
@@ -44,7 +46,9 @@ type closureSites struct {
 	read    []string
 	byRef   []string
 	shared  []string
-	open    bool
+	// opens is where the first code starts that may use any variable without its name, if some does.
+	opens uint32
+	open  bool
 }
 
 func (a *Analyzer) closureSites(body ast.Node, stmts ast.Nodes[ast.Stmt]) []closureSite {
@@ -59,9 +63,15 @@ func (a *Analyzer) closureSites(body ast.Node, stmts ast.Nodes[ast.Stmt]) []clos
 	c.captured(a.fn.head.uses)
 	c.shared = slices.Clone(c.byRef)
 	ast.Walk(body, c.scan)
+	since := writtenSince{a: a, body: body, stmts: stmts}
+	if c.open {
+		for i := range c.sites {
+			c.sites[i].opened = since.lasts(c.sites[i].span) > c.opens
+		}
+	}
 	c.escaping()
-	if !a.listsCaptured() && !c.open {
-		c.dropUnwritten(body, stmts)
+	if !a.listsCaptured() {
+		c.dropUnwritten(&since)
 	}
 	return slices.DeleteFunc(c.sites, func(site closureSite) bool { return site.arity() == 0 && len(site.captures) == 0 })
 }
@@ -73,11 +83,11 @@ func (a *Analyzer) closureSites(body ast.Node, stmts ast.Nodes[ast.Stmt]) []clos
 func (c *closureSites) escaping() {
 	names := c.names(c.byRef)
 	for i := range c.sites {
-		if site := &c.sites[i]; c.open || names.find(site.name) != missing {
+		if site := &c.sites[i]; site.opened || names.find(site.name) != missing {
 			c.unlisted(site)
 		}
 	}
-	if c.open || !slices.ContainsFunc(c.sites, func(site closureSite) bool { return len(site.captures) > 0 }) {
+	if !slices.ContainsFunc(c.sites, func(site closureSite) bool { return !site.opened && len(site.captures) > 0 }) {
 		return
 	}
 	names = c.names(c.called)
@@ -145,7 +155,7 @@ func (a *Analyzer) capturesListed(c ast.Closure, refs []written) []written {
 func (c *closureSites) unlisted(site *closureSite) {
 	site.escapes = true
 	if !site.atOnce {
-		site.marked, site.resolved = 0, c.open
+		site.marked, site.resolved = 0, site.opened
 	}
 	for j := range site.captures {
 		site.captures[j].valued = c.a.anyWritten()
@@ -326,7 +336,9 @@ func (a *Analyzer) opensScope(n ast.Node) bool {
 }
 
 func (c *closureSites) scan(n ast.Node) bool {
-	c.open = c.open || c.a.opensScope(n)
+	if at := n.Span().Start; (!c.open || at < c.opens) && c.a.opensScope(n) {
+		c.open, c.opens = true, at
+	}
 	switch n.Kind() {
 	case ast.KindVariable:
 		c.read = append(c.read, ast.VariableName(c.a.src.Text, ast.Narrow[ast.Variable](n)))
@@ -359,7 +371,7 @@ func (c *closureSites) scan(n ast.Node) bool {
 	case ast.KindFunctionDecl:
 		return false
 	}
-	return !c.open && !isDeclaration(n)
+	return !isDeclaration(n)
 }
 
 // calledLater counts what an arrow function calls as read once more, as nothing tells when

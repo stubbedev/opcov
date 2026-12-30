@@ -147,7 +147,9 @@ func (a *Analyzer) rememberNotFalse(value ast.Expr, target ast.Variable, s *scop
 		if ok && (before.maybe || before.typ == narrowed.typ) || !ok && !narrowed.path {
 			continue
 		}
-		a.addFact(facts, fact{subject: subject, variable: narrowed.name, typ: narrowed.typ, overflows: narrowed.overflows, guard: guard, narrows: true, path: narrowed.path})
+		f := a.factOf(narrowed)
+		f.subject, f.guard, f.narrows = subject, guard, true
+		a.addFact(facts, f)
 	}
 	s.facts = facts.facts
 	a.release(branch)

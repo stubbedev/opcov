@@ -195,17 +195,12 @@ func (a *Analyzer) siteTargets(site bodySite, n ast.Node, targets []declared) ([
 		return append(targets, declared{member: fn, kind: FunctionCall, ok: found}), found
 	case ast.KindMethodCall:
 		call := ast.Narrow[ast.MethodCall](n)
-		classes, ok := a.siteReceivers(site, call.Object())
+		var few [fewTargets]codex.Class
+		classes, ok := a.siteReceivers(site, call.Object(), few[:0])
 		if !ok {
 			return nil, false
 		}
-		owner, owned := site.owner()
-		if name, named := codex.MemberName(call.Name(), site.src.Text); named && owned {
-			for i, k := range classes {
-				classes[i] = reachedFrom(owner.declaring, k, name, codex.Class.Method)
-			}
-		}
-		return methodsNamed(classes, call.Name(), site.src.Text, targets)
+		return methodsOn(site, classes, call.Name(), targets)
 	case ast.KindStaticCall:
 		call := ast.Narrow[ast.StaticCall](n)
 		class, ok := a.siteClass(site, call.Class())
@@ -225,6 +220,18 @@ func (a *Analyzer) siteTargets(site bodySite, n ast.Node, targets []declared) ([
 		return append(targets, declaredOf(class, constructor)), true
 	}
 	return nil, false
+}
+
+// methodsOn gives the methods that a call at a site runs on objects of some classes.
+func methodsOn(site bodySite, classes []codex.Class, name ast.Expr, targets []declared) ([]declared, bool) {
+	if method, named := codex.MemberName(name, site.src.Text); named {
+		if owner, owned := site.owner(); owned {
+			for i, k := range classes {
+				classes[i] = reachedFrom(owner.declaring, k, method, codex.Class.Method)
+			}
+		}
+	}
+	return methodsNamed(classes, name, site.src.Text, targets)
 }
 
 func declaredOf(k codex.Class, look codex.Lookup) declared {
@@ -268,10 +275,10 @@ func (a *Analyzer) siteCreated(site bodySite, created ast.New) (codex.Class, boo
 	return a.siteClass(site, created.Class())
 }
 
-func (a *Analyzer) siteReceivers(site bodySite, object ast.Expr) ([]codex.Class, bool) {
+func (a *Analyzer) siteReceivers(site bodySite, object ast.Expr, classes []codex.Class) ([]codex.Class, bool) {
 	owner, owned := site.owner()
 	if codex.IsThis(object, site.src.Text) {
-		return []codex.Class{owner.class}, owned
+		return append(classes, owner.class), owned
 	}
 	var declared types.Type
 	switch object.Kind() {
@@ -284,13 +291,13 @@ func (a *Analyzer) siteReceivers(site bodySite, object ast.Expr) ([]codex.Class,
 		param, isParam := parameterNamed(site.member, name)
 		switch {
 		case !isParam && uses.assignments == 1:
-			return a.siteReceivers(site, uses.value)
+			return a.siteReceivers(site, uses.value, classes)
 		case isParam && uses.assignments == 0 && param.Flags()&(symbols.ByRef|symbols.Variadic) == 0:
 			declared = param.Type()
 		}
 	case ast.KindNew:
 		class, ok := a.siteCreated(site, ast.Narrow[ast.New](object))
-		return []codex.Class{class}, ok
+		return append(classes, class), ok
 	case ast.KindPropertyFetch:
 		fetch := ast.Narrow[ast.PropertyFetch](object)
 		name, named := ast.As[ast.IdentifierExpr](fetch.Name())
@@ -303,7 +310,95 @@ func (a *Analyzer) siteReceivers(site bodySite, object ast.Expr) ([]codex.Class,
 		}
 		declared = look.Member().Type()
 	}
-	return a.classesOf(declared)
+	return a.classesOf(declared, classes)
+}
+
+// resultsKept keeps the classes of what the calls of the body return that is read, so that a chain
+// of calls is followed once and not again for each call in it.
+type resultsKept struct {
+	calls   map[ast.NodeID]resultClasses
+	classes []codex.Class
+	chain   []ast.Expr
+}
+
+type resultClasses struct {
+	spread
+	known bool
+}
+
+func (r *resultsKept) reset() {
+	clear(r.calls)
+	clear(r.classes)
+	clear(r.chain)
+	r.classes, r.chain = r.classes[:0], r.chain[:0]
+}
+
+// targetsBehind gives what a node calls once the results of the call behind it are kept.
+func (a *Analyzer) targetsBehind(site bodySite, n ast.Node, targets []declared) ([]declared, bool) {
+	from, behind := a.callBehind(site, n)
+	if !behind {
+		return a.siteTargets(site, n, targets)
+	}
+	kept := &a.resultsKept
+	result := kept.calls[from.ID()]
+	if !result.known {
+		return nil, false
+	}
+	var few [fewTargets]codex.Class
+	return methodsOn(site, append(few[:0], kept.classes[result.from:result.to]...), ast.Narrow[ast.MethodCall](n).Name(), targets)
+}
+
+// callBehind gives the call that the object of a method call comes from: itself, or the one that its
+// variable is assigned before and nothing else.
+func (a *Analyzer) callBehind(site bodySite, n ast.Node) (ast.Expr, bool) {
+	if n.Kind() != ast.KindMethodCall {
+		return ast.Expr{}, false
+	}
+	object := ast.Narrow[ast.MethodCall](n).Object()
+	v, ok := ast.As[ast.Variable](object)
+	if !ok {
+		return object, isCall(object)
+	}
+	if site.member == (codex.Member{}) {
+		return object, false
+	}
+	name := ast.VariableName(site.src.Text, v)
+	if _, given := parameterNamed(site.member, name); given {
+		return object, false
+	}
+	uses, kept := a.receiverUses(site, name)
+	return uses.value, kept && uses.assignments == 1 && isCall(uses.value) && uses.value.Span().End <= object.Span().Start
+}
+
+// keepResults keeps the classes of what a call at a site is declared to return, the first call of a
+// chain first.
+func (a *Analyzer) keepResults(site bodySite, call ast.Expr) {
+	kept := &a.resultsKept
+	kept.chain = kept.chain[:0]
+	for behind := true; behind; call, behind = a.callBehind(site, call.Node()) {
+		if _, asked := kept.calls[call.ID()]; asked {
+			break
+		}
+		kept.chain = append(kept.chain, call)
+	}
+	for _, call := range slices.Backward(kept.chain) {
+		a.keepResult(site, call)
+	}
+}
+
+func (a *Analyzer) keepResult(site bodySite, call ast.Expr) {
+	a.returnsFollowed++
+	kept := &a.resultsKept
+	from := len(kept.classes)
+	var few [fewTargets]declared
+	targets, known := a.targetsBehind(site, call.Node(), few[:0])
+	for i := 0; known && i < len(targets); i++ {
+		var classes []codex.Class
+		if classes, known = a.classesOf(a.expand(a.returnType(targets[i])), kept.classes); known {
+			kept.classes = classes
+		}
+	}
+	kept.calls[call.ID()] = resultClasses{spread{int32(from), int32(len(kept.classes))}, known}
 }
 
 type objectUses struct {

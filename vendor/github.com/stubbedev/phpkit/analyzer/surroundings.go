@@ -28,7 +28,8 @@ type surroundings struct {
 	rerunning      bool
 	disjuncts      int
 	awaited        ast.Expr
-	passed         *scope
+	testing        bool
+	chainEnd       chainEnd
 	silent         codeSet
 	loopTail       ast.Expr
 	undefinedRead  undefinedRead
@@ -59,6 +60,7 @@ type surroundings struct {
 	mappedInAll     int
 	mixedOrigin     mixedOrigin
 	creating        ast.Expr
+	pursued         ast.Expr
 	writing         offsetWriteBack
 	declaredFrom    int
 	liveExits       int

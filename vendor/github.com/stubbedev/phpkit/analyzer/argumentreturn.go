@@ -310,7 +310,7 @@ func (a *Analyzer) bindPassed(c callee, args []argument, matched []pairing, bind
 		if isUnknown(passed.typ) {
 			continue
 		}
-		a.inferredSource(slotValue{overflows: passed.overflows & overflowsTyped, doubted: passed.doubted, missable: passed.missable})
+		a.inferredSource(slotValue{overflows: passed.overflows & besideTyped, doubted: passed.doubted, missable: passed.missable})
 		if follows {
 			binds = append(binds, bound{template: value, value: passed.typ, raw: passed.typ})
 		}

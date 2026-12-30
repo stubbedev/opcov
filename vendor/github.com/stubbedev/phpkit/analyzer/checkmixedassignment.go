@@ -435,7 +435,7 @@ func (a *Analyzer) typedByChecks(cond ast.Expr, before, after *scope) {
 		reached = after.vars.all()
 	}
 	for _, v := range reached {
-		if v.mixed == 0 || v.by == narrowedByOther {
+		if v.mixed == 0 || v.by.byOther() {
 			continue
 		}
 		typed := !a.unknownOrFalsy(v.typ) || rederived && v.typ.Mixed() == types.MixedTruthy
@@ -494,7 +494,7 @@ func (a *Analyzer) typedByReplacing(i ast.If, before, then, otherwise *scope) {
 		return
 	}
 	for _, v := range otherwise.vars.apart(&before.vars) {
-		if v.mixed == 0 || a.untyped(v) || v.by == narrowedByOther || a.typedAlready(before, v) || !a.assigns(i.Then().Node(), v.name) {
+		if v.mixed == 0 || a.untyped(v) || v.by.byOther() || a.typedAlready(before, v) || !a.assigns(i.Then().Node(), v.name) {
 			continue
 		}
 		if tested, ok := a.assignmentTo(v.name, i.Cond().Node(), i.Cond().Span().End); ok && a.assignedBefore(v.name, tested) {

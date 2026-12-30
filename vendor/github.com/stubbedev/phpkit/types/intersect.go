@@ -193,11 +193,14 @@ func (c *Checker) manyDisjoint(x, y Type) bool {
 	if shareAtom(x, y) {
 		return false
 	}
+	if c.outsideHeld(x, y) {
+		return true
+	}
 	classes := c.takeLineages()
 	defer c.leaveLineages(classes)
 	related := false
 	for atom := range x.Atoms() {
-		if c.onlyRelated(atom) {
+		if onlyRelated(c.h, atom) {
 			classes.trace(c.h, atom)
 			classes.hold()
 			related = true
@@ -209,7 +212,7 @@ func (c *Checker) manyDisjoint(x, y Type) bool {
 		return true
 	}
 	for atom := range y.Atoms() {
-		if c.onlyRelated(atom) {
+		if onlyRelated(c.h, atom) {
 			if classes.trace(c.h, atom); !classes.meets() {
 				continue
 			}
@@ -221,9 +224,43 @@ func (c *Checker) manyDisjoint(x, y Type) bool {
 	return true
 }
 
+// outsideHeld tells whether x surely has nothing in common with y, the union that its arena
+// joined last and holds the classes of by the same hierarchy.
+func (c *Checker) outsideHeld(x, y Type) bool {
+	held := y.a.lineages
+	if held == nil || held.of != y.id || y.a.hierarchy != c.h {
+		return false
+	}
+	for atom := range x.Atoms() {
+		if !onlyRelated(c.h, atom) {
+			if !c.outside(atom, y) {
+				return false
+			}
+		} else if held.trace(c.h, atom); held.meets() {
+			return false
+		}
+	}
+	for at := 0; at < y.NumAtoms(); at++ {
+		if y.Atom(at).Kind() == KindNamed {
+			at = y.pastKind(at, KindNamed) - 1
+		} else if !c.outside(y.Atom(at), x) {
+			return false
+		}
+	}
+	for _, id := range held.shared {
+		if !c.outside(y.a.Type(id), x) {
+			return false
+		}
+	}
+	return held.of == y.id
+}
+
 // shareAtom tells whether two unions have an atom in common, which both keep in the order of
 // Compare.
 func shareAtom(x, y Type) bool {
+	if x.NumAtoms() == 1 {
+		return x.Kind() != KindNever && holdsAtom(y, x)
+	}
 	for i, k := 0, 0; i < x.NumAtoms() && k < y.NumAtoms(); {
 		switch order := Compare(x.Atom(i), y.Atom(k)); {
 		case order < 0:
@@ -241,17 +278,17 @@ func shareAtom(x, y Type) bool {
 
 // onlyRelated tells whether t is a class that shares objects with another such
 // class only when one extends the other.
-func (c *Checker) onlyRelated(t Type) bool {
+func onlyRelated(h Hierarchy, t Type) bool {
 	if t.Kind() != KindNamed {
 		return false
 	}
-	of := c.h.Filter(t.Class())
+	of := h.Filter(t.Class())
 	return of != InterfaceOnly && of != AnyClass
 }
 
 // unrelated tells whether two objects are of classes that no object can have both of.
 func (c *Checker) unrelated(x, y Type) bool {
-	return !strings.EqualFold(x.Class(), y.Class()) && c.onlyRelated(x) && c.onlyRelated(y) &&
+	return !strings.EqualFold(x.Class(), y.Class()) && onlyRelated(c.h, x) && onlyRelated(c.h, y) &&
 		!c.h.Extends(x.Class(), y.Class()) && !c.h.Extends(y.Class(), x.Class())
 }
 

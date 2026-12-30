@@ -53,7 +53,8 @@ type aliasStacks struct {
 	edges   []objectAlias
 	classes []aliasedObject
 	keys    []string
-	// followed counts the objects of which the names were looked for to write what they hold.
+	// followed counts the objects of which the names were looked for to write what they hold or
+	// to mark what they are.
 	followed int
 }
 
@@ -156,6 +157,10 @@ func aliasRoot(side string) string {
 // all that there are where it has more to look at than a limit, or many variables.
 func (s *scope) pushAliasesThrough(from []string, last string, limit int) ([]objectAlias, bool) {
 	mark := len(s.aliases.edges)
+	some := func() ([]objectAlias, bool) {
+		s.aliases.edges = s.aliases.edges[:mark]
+		return nil, false
+	}
 	var rootBuf [scannedPaths]string
 	roots := append(rootBuf[:0], from...)
 	for i := 0; i < len(roots); i++ {
@@ -164,8 +169,7 @@ func (s *scope) pushAliasesThrough(from []string, last string, limit int) ([]obj
 		}
 		place, ok := s.vars.placeRead(roots[i])
 		if limit -= int(s.vars.names.marks.of(place).size); !ok || limit < 0 || len(roots) > scannedPaths {
-			s.aliases.edges = s.aliases.edges[:mark]
-			return nil, false
+			return some()
 		}
 		kept := len(s.aliases.edges)
 		for _, e := range s.pushAliasesAround(roots[i]) {
@@ -175,9 +179,13 @@ func (s *scope) pushAliasesThrough(from []string, last string, limit int) ([]obj
 				kept++
 			}
 			for _, root := range [...]string{side, other} {
-				if !slices.Contains(roots, root) {
-					roots = append(roots, root)
+				if slices.Contains(roots, root) {
+					continue
 				}
+				if len(roots) >= scannedPaths {
+					return some()
+				}
+				roots = append(roots, root)
 			}
 		}
 		s.aliases.edges = s.aliases.edges[:kept]

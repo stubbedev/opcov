@@ -52,10 +52,15 @@ func (a *Analyzer) replacedAt(r replacedValue) {
 	a.flow.replaced[i] = r
 }
 
-func (a *Analyzer) optionalOperand(operand ast.Expr, skipped, s *scope) types.Type {
+func (a *Analyzer) optionalOperand(operand ast.Expr, s *scope) types.Type {
 	a.flow.optional++
 	t := a.expr(operand, s)
 	a.flow.optional--
+	return t
+}
+
+// replacedBefore takes what an operand replaced as it was in the scope in which it is skipped.
+func (a *Analyzer) replacedBefore(operand ast.Expr, skipped *scope) {
 	for i := range a.flow.replaced {
 		r := &a.flow.replaced[i]
 		if !assignedIn(operand, r) {
@@ -65,7 +70,6 @@ func (a *Analyzer) optionalOperand(operand ast.Expr, skipped, s *scope) types.Ty
 			a.flow.replaced[i].valued = held
 		}
 	}
-	return t
 }
 
 func assignedIn(operand ast.Expr, r *replacedValue) bool {

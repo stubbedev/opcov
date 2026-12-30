@@ -17,22 +17,23 @@ import (
 type touchedProperty struct {
 	property string
 	object   ast.Expr
+	effect   writeEffect
 }
 
-func (u *staticUses) noteTouched(site bodySite, target ast.Expr) {
+func (u *staticUses) noteTouched(site bodySite, target ast.Expr, effect writeEffect) {
 	p, ok := ast.As[ast.PropertyFetch](offsetBase(target))
 	if !ok || codex.IsThis(p.Object(), site.src.Text) && site.member != (codex.Member{}) && constructor(site.member) {
 		return
 	}
 	property, _ := codex.PropertyName(p, site.src.Text)
-	u.touched = append(u.touched, touchedProperty{property, p.Object()})
+	u.touched = append(u.touched, touchedProperty{property, p.Object(), effect})
 }
 
 // touchedOnce leaves one of the properties, from a place on, that are written on what is written
 // alike.
 func (u *staticUses) touchedOnce(from int32, src string) {
 	compare := func(x, y touchedProperty) int {
-		return cmp.Or(strings.Compare(x.property, y.property), strings.Compare(x.object.Span().Text(src), y.object.Span().Text(src)))
+		return cmp.Or(strings.Compare(x.property, y.property), strings.Compare(x.object.Span().Text(src), y.object.Span().Text(src)), cmp.Compare(x.effect, y.effect))
 	}
 	own := u.touched[from:]
 	slices.SortStableFunc(own, compare)
@@ -46,6 +47,16 @@ func (u *staticUses) touching() spread {
 	for _, at := range u.pending {
 		if !u.bodies[at].touches.empty() {
 			u.touches = append(u.touches, at)
+		}
+	}
+	for _, settled := range u.settled {
+		below := u.bodies[settled].reached.touches
+		for i := below.from; i < below.to; i++ {
+			at := u.touches[i]
+			if at == settled || u.bodies[at].seen != u.round {
+				u.bodies[at].seen = u.round
+				u.touches = append(u.touches, at)
+			}
 		}
 	}
 	return spread{from, int32(len(u.touches))}
@@ -122,11 +133,15 @@ func (a *Analyzer) touchedOn(site bodySite, params ast.Nodes[ast.Param], touched
 	if v, ok := ast.As[ast.Variable](object); ok && madeAlone(a.receiverUses(site, ast.VariableName(site.src.Text, v))) {
 		return
 	}
-	classes, known := a.lambdaReceivers(site, params, object)
+	var few [fewTargets]codex.Class
+	classes, known := a.lambdaReceivers(site, params, object, few[:0])
 	if !known {
-		classes, known = a.siteReceivers(site, object)
+		classes, known = a.siteReceivers(site, object, few[:0])
 	}
 	a.pathsDoubted(property, func(path string) bool {
+		if a.propertyLeftByWrite(path, property, touched.effect, s) {
+			return false
+		}
 		return !known && a.readsOn(path, property, types.Type{}, s) ||
 			slices.ContainsFunc(classes, func(class codex.Class) bool { return a.readsOn(path, property, a.arena.Class(class.Name()), s) })
 	}, s)
@@ -158,7 +173,7 @@ func (a *Analyzer) heldTouched(d declared, args []argument, s *scope) {
 	if !writes {
 		return
 	}
-	reach := a.staticsReached(body)
+	reach := a.codeReachedFrom(body)
 	if reach.unnamed {
 		a.anyObjectTouched(s)
 		return
@@ -187,17 +202,19 @@ func (a *Analyzer) anyObjectTouched(s *scope) {
 // pathsDoubted doubts the paths that read a property and of which reached tells, but for those of an
 // object that nothing else can refer to.
 func (a *Analyzer) pathsDoubted(property string, reached func(path string) bool, s *scope) {
-	var paths []string
+	mark := len(s.aliases.keys)
 	site := a.lambdaSite(a.functionRoot())
 	s.vars.undoubtedReading(property, func(_ int, v *variable) {
 		if variable, _, _ := strings.Cut(v.name, pathSeparator); reached(v.name) && !madeAlone(a.receiverUsesHere(site, variable)) {
-			paths = append(paths, v.name)
+			s.aliases.keys = append(s.aliases.keys, v.name)
 		}
 	})
+	paths := s.aliases.keys[mark:]
 	for _, path := range paths {
 		s.doubt(path)
 		a.flow.doubts = true
 	}
+	s.popKeys(paths)
 }
 
 // readsOn tells whether a path reads a property of an object that may be of a type.

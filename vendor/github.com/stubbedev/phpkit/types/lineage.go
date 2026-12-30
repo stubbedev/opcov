@@ -16,18 +16,20 @@ const (
 // lineages tells by hash which classes are held, and which ones have a held
 // class below them. It is asked about a class, or an intersection of classes,
 // that was traced: own are the hashes of its classes, and above those of what
-// they extend. Of is the type whose classes are held, and maybe more, or 0.
+// they extend. Of is the type whose classes are held, and maybe more, or 0. Those of the held
+// classes that may share objects with a class that is neither above nor below them are shared.
 type lineages struct {
 	of         ID
 	known      map[uint64]lineage
 	own, above []uint64
+	shared     []ID
 }
 
 func newLineages() *lineages { return &lineages{known: map[uint64]lineage{}} }
 
 func (l *lineages) reset() {
 	clear(l.known)
-	l.of = 0
+	l.of, l.shared = 0, l.shared[:0]
 }
 
 func (l *lineages) forget() {
@@ -46,7 +48,7 @@ func (l *lineages) holdAll(a *Arena, of ID, atoms []ID) {
 	for _, id := range atoms {
 		if t := a.Type(id); classesOnly(t) {
 			l.trace(a.normalizer().h, t)
-			l.hold()
+			l.holdOwn(a.normalizer().h, t)
 		}
 	}
 }
@@ -103,6 +105,14 @@ func (l *lineages) hold() {
 		l.known[ancestor] |= heldBelow
 	}
 	l.known[as] |= heldClass
+}
+
+// holdOwn adds a type of the arena that was traced.
+func (l *lineages) holdOwn(h Hierarchy, t Type) {
+	l.hold()
+	if t.Kind() == KindNamed && !onlyRelated(h, t) {
+		l.shared = append(l.shared, t.id)
+	}
 }
 
 // meets tells whether what was traced may extend a class that is held, or the

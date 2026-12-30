@@ -246,6 +246,7 @@ const (
 	UselessCast
 	NonNumericOperand
 	DynamicStaticMethodCall
+	ClosureUsesThis
 	ExplicitConstructorCall
 	MissingParentConstructorCall
 	LooseFunctionCall
@@ -651,6 +652,7 @@ const (
 	codeUselessCast                            = "useless-cast"
 	codeNonNumericOperand                      = "non-numeric-operand"
 	codeDynamicStaticMethodCall                = "dynamic-static-method-call"
+	codeClosureUsesThis                        = "closure-uses-this"
 	codeExplicitConstructorCall                = "explicit-constructor-call"
 	codeMissingParentConstructorCall           = "missing-parent-constructor-call"
 	codeLooseFunctionCall                      = "loose-function-call"
@@ -1028,6 +1030,7 @@ const (
 	psalmUselessCast                            = "RedundantCast"
 	psalmNonNumericOperand                      = psalmInvalidOperand
 	psalmDynamicStaticMethodCall                = ""
+	psalmClosureUsesThis                        = ""
 	psalmExplicitConstructorCall                = "DirectConstructorCall"
 	psalmMissingParentConstructorCall           = ""
 	psalmLooseFunctionCall                      = "MissingStrictParameter"
@@ -1668,6 +1671,7 @@ var codeTable = [MaxCodes]codeInfo{
 	UselessCast:                            {codeUselessCast, psalmUselessCast, strictRules, shapeFormatted, msgSpecific},
 	NonNumericOperand:                      {codeNonNumericOperand, psalmNonNumericOperand, strictRules, shapeFormatted, msgSpecific},
 	DynamicStaticMethodCall:                {codeDynamicStaticMethodCall, psalmDynamicStaticMethodCall, strictRules, shapeFormatted, msgSpecific},
+	ClosureUsesThis:                        {codeClosureUsesThis, psalmClosureUsesThis, strictRules, shapeFormatted, msgSpecific},
 	ExplicitConstructorCall:                {codeExplicitConstructorCall, psalmExplicitConstructorCall, strictRules, shapeFormatted, msgSpecific},
 	MissingParentConstructorCall:           {codeMissingParentConstructorCall, psalmMissingParentConstructorCall, strictRules, shapeFormatted, msgSpecific},
 	LooseFunctionCall:                      {codeLooseFunctionCall, psalmLooseFunctionCall, strictRules, shapeFormatted, msgSpecific},

@@ -156,11 +156,11 @@ func (a *Analyzer) settle(e ast.Expr, s *scope) types.Type {
 	truth, doubted := undecidable, a.flow.doubts && a.doubtedSince(mark) && a.isDoubted(e, mark, s)
 	if doubted && !isLogical(e) {
 		t = a.unlessDecided(t)
-		if m, ok := ast.As[ast.Match](e); ok && !a.comparesDoubted(m, mark) {
+		if m, ok := ast.As[ast.Match](e); ok && !a.matchesDoubted(m, mark) {
 			a.exhaustive(m, mark)
 		}
 	} else {
-		t, truth = a.concludeWithKeys(e, t, mark, s)
+		t, truth = a.conclude(e, t, mark, s)
 	}
 	v = a.concluded(v, t, truth)
 	v.doubted = v.doubted || doubted && !givesOwn(e)
@@ -519,7 +519,7 @@ func (a *Analyzer) walkBody(body ast.Block, s *scope) {
 		if a.generator() {
 			result = a.generatorOf(result)
 		}
-		a.flow.result = certain(result).overflowing(a.flow.overflown).doubting(a.flow.doubtful).missing(a.flow.missable)
+		a.flow.result = a.gatheredFrom(certain(result), a.flow.overflown).doubting(a.flow.doubtful).missing(a.flow.missable)
 		if a.inClosure() {
 			a.returnDeclaration(ends)
 		}
@@ -646,7 +646,8 @@ func (a *Analyzer) jumpsBack(body ast.Node, stmts ast.Nodes[ast.Stmt], s *scope)
 		if round >= widenAfter {
 			for i, j := range back {
 				if k := slices.IndexFunc(a.fn.back, j.sameLabel); k >= 0 {
-					a.widen(back[i].scope, a.fn.back[k].scope)
+					a.widen(back[i].scope, a.fn.back[k].scope, round)
+					back[i].scope.limitFacts(a.fn.back[k].scope, round)
 				}
 			}
 		}
@@ -926,6 +927,7 @@ func (a *Analyzer) yieldedPart(e ast.Expr, t types.Type, absent func(*types.Aren
 }
 
 const (
+	generatorValue  = 1
 	generatorSend   = 2
 	generatorReturn = 3
 )

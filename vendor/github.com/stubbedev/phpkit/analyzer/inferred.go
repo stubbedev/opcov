@@ -59,7 +59,7 @@ func (a *Analyzer) returnedFound(runs declared, found *inference) (types.Type, *
 	if found.typ.IsNil() {
 		return types.Type{}, loose
 	}
-	a.inferredSource(slotValue{overflows: found.overflows & overflowsTyped, doubted: found.doubted, missable: found.missable})
+	a.inferredSource(slotValue{overflows: found.overflows & besideTyped, doubted: found.doubted, missable: found.missable})
 	return a.provenUnions(a.arena.Import(found.typ)), loose
 }
 

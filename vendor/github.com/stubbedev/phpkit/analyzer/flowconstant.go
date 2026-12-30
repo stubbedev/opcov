@@ -23,7 +23,7 @@ func (a *Analyzer) constantDefined(name string, value types.Type, s *scope) {
 	if !found || value.IsNil() || types.Equal(a.constantType(k), value) {
 		return
 	}
-	s.put(variable{name: string(appendConstantKey(nil, name, true)), valued: certain(value), path: true})
+	s.put(variable{name: string(appendConstantKey(nil, k.Name())), valued: certain(value), path: true})
 	a.holdsConstants = true
 }
 
@@ -36,19 +36,11 @@ func (a *Analyzer) defineCalled(fn codex.Member, args []argument, s *scope) {
 	}
 }
 
-func appendConstantKey(dst []byte, name string, qualified bool) []byte {
-	dst = append(dst, constantKey...)
-	if qualified {
-		dst = append(dst, guardMark)
-	}
-	return append(dst, name...)
+func appendConstantKey(dst []byte, name string) []byte {
+	return append(append(dst, constantKey...), name...)
 }
 
-func (a *Analyzer) fullyQualified(c ast.ConstFetch) bool {
-	return c.Name().Span().Text(a.src.Text)[0] == token.CharBackslash
-}
-
-func (a *Analyzer) heldConstant(name string, declared types.Type, qualified bool, s *scope) types.Type {
+func (a *Analyzer) heldConstant(name string, declared types.Type, s *scope) types.Type {
 	if assumed, ok := a.assumedConstant(name); ok {
 		return assumed
 	}
@@ -56,13 +48,7 @@ func (a *Analyzer) heldConstant(name string, declared types.Type, qualified bool
 		return declared
 	}
 	var buf [foldBuffer]byte
-	if t, ok := a.constantAt(appendConstantKey(buf[:0], name, true), s); ok && !types.Equal(t, declared) {
-		return t
-	}
-	if qualified {
-		return declared
-	}
-	if t, ok := a.constantAt(appendConstantKey(buf[:0], name, false), s); ok {
+	if t, ok := a.constantAt(appendConstantKey(buf[:0], name), s); ok {
 		return t
 	}
 	return declared
@@ -108,7 +94,7 @@ func (a *Analyzer) constantPath(c ast.ConstFetch) (string, bool) {
 		a.holdsConstants = true
 	}
 	var buf [foldBuffer]byte
-	return a.arena.TextOf(appendConstantKey(buf[:0], k.Name(), a.fullyQualified(c))), true
+	return a.arena.TextOf(appendConstantKey(buf[:0], k.Name())), true
 }
 
 func (a *Analyzer) supports(v token.Version, s *scope) bool {
@@ -125,7 +111,7 @@ func (a *Analyzer) versionRange(s *scope) (oldest, newest int64) {
 		return version, version
 	}
 	declared, _ := codex.PredefinedConstant(a.arena, codex.ConstantPHPVersionID)
-	bounds, limited := intBounds(a.heldConstant(codex.ConstantPHPVersionID, declared, false, s))
+	bounds, limited := intBounds(a.heldConstant(codex.ConstantPHPVersionID, declared, s))
 	since := limited && bounds.HasMin && bounds.Min > codex.MinAnalyzableVersionID
 	switch {
 	case since && bounds.HasMax:

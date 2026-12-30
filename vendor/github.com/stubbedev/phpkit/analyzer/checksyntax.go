@@ -79,7 +79,7 @@ func (a *Analyzer) thisNamed(name, use string, at ast.Span) {
 	}
 }
 
-func (a *Analyzer) closureUses(c ast.Closure) {
+func (a *Analyzer) closureUses(c ast.Closure, s *scope) {
 	for i, use := range c.Uses().All() {
 		name := ast.VariableName(a.src.Text, use.Var())
 		switch {
@@ -88,8 +88,18 @@ func (a *Analyzer) closureUses(c ast.Closure) {
 			a.breach(DuplicateDeclaration, use.Span(), msgRepeatedUse, name)
 		case a.usedBefore(c.Uses(), i, name):
 			a.breach(DuplicateDeclaration, use.Span(), msgUsedTwice, name)
+		case !c.Static() && a.closureThis.IsNil() && a.holdsThis(name, s):
+			a.breach(ClosureUsesThis, use.Span(), msgClosureUsesThis, name)
 		}
 	}
+}
+
+// holdsThis tells whether a variable is another name for $this. One that was captured by a
+// closure which is bound to another object is not.
+func (a *Analyzer) holdsThis(name string, s *scope) bool {
+	this, inObject := s.get(token.TextThis)
+	held, ok := s.get(name)
+	return ok && inObject && isThisType(held.typ) && a.check.Contains(held.typ, this.typ)
 }
 
 func (a *Analyzer) usedBefore(uses ast.Nodes[ast.ClosureUse], end int, name string) bool {

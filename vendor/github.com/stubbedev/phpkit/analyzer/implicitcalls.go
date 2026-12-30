@@ -419,8 +419,11 @@ func (a *Analyzer) enterComputed(target ast.Expr) (outer ast.NodeID) {
 // is given by reference. What codeRan tells of a function that is not builtin leaves those out
 // that it writes nothing else than its parameters for.
 func (a *Analyzer) givenReleased(d declared, args []argument, s *scope) {
+	if !d.ok || !takesReference(d.member) {
+		return
+	}
 	doubts := !a.forgetsAliases() && s.holdsStatics()
-	if !d.ok || !doubts && !a.forgetsRan() {
+	if !doubts && !a.forgetsRan() {
 		return
 	}
 	builtin := a.cb.Builtin(d.member.File())

@@ -53,7 +53,8 @@ func (a *Arena) normalizer() *Checker {
 func (a *Arena) NormalizeAgainst(h Hierarchy) {
 	if a.hierarchy != h {
 		a.lineages.forget()
-		a.hierarchy, a.norm, a.merged = h, nil, emptied(a.merged)
+		a.hierarchy, a.norm, a.merged, a.spread = h, nil, emptied(a.merged), emptied(a.spread)
+		a.unions.forget()
 	}
 }
 
@@ -88,17 +89,24 @@ func (a *Arena) union(ts []Type) Type {
 	if startsWithCase(first) && atomsOf(ts) > searchedAtoms && a.holdCasesLike(first, ts...) {
 		return a.joinedCases(ts)
 	}
+	few := fewLiterals(ts, most)
+	many := !few && atomsOf(ts) > manyAtoms
+	remembers := !few && weightOf(ts) > heavyWeight && a.ownsAll(ts)
+	if remembers {
+		if joined, ok := a.unions.find(ts, a.settings()); ok {
+			return a.Type(joined)
+		}
+	}
 	defer a.Relate().Done()
 	mark := len(a.scratch)
 	defer a.truncate(mark)
 	j := joining{mark: mark, emptyShape: slices.ContainsFunc(ts, holdsEmptyShape)}
 	a.takeAtoms(first)
-	few := fewLiterals(ts, most)
 	var classes *lineages
 	switch {
 	case few && apartLiterals(first, ts, most):
 		a.insertLiterals(first, ts, most)
-	case !few && atomsOf(ts) > manyAtoms:
+	case many:
 		classes = a.insertMany(j, ts, most, first.id)
 	default:
 		a.insertAll(j, ts, most)
@@ -108,6 +116,9 @@ func (a *Arena) union(ts []Type) Type {
 	if classes != nil {
 		classes.of = joined.id
 		a.lineages = classes
+	}
+	if remembers {
+		a.unions.keep(ts, a.settings(), joined.id)
 	}
 	return joined
 }
@@ -513,7 +524,7 @@ func (a *Arena) join(j joining, x Type) (Type, bool) {
 		if (rel.within|same|1<<KindMixed)&(1<<k) == 0 || a.unlike(j, x.id, id) {
 			continue
 		}
-		if k == KindMixed && everything(a.Type(id)) || k == xk && same != 0 && Equal(a.Type(id), x) || rel.within.has(k) && ny.flags&flagTemplate == 0 && a.contains(id, x.id) {
+		if k == KindMixed && everything(a.Type(id)) || k == xk && same != 0 && Equal(a.Type(id), x) || rel.within.has(k) && ny.flags&flagTemplate == 0 && a.contains(id, x.id) && !withoutArguments(x, a.Type(id)) {
 			a.scratch[mark+i] = a.absorbed(a.Type(id), x).id
 			return x, false
 		}
@@ -522,7 +533,7 @@ func (a *Arena) join(j joining, x Type) (Type, bool) {
 	all := everything(x)
 	for _, id := range a.scratch[mark:] {
 		ny := &nodes[id]
-		if !all && ny.kind != KindNever && (!rel.over.has(ny.kind) || ny.flags&flagTemplate != 0 || a.unlike(j, x.id, id) || !a.contains(x.id, id)) {
+		if !all && ny.kind != KindNever && (!rel.over.has(ny.kind) || ny.flags&flagTemplate != 0 || a.unlike(j, x.id, id) || !a.contains(x.id, id) || withoutArguments(a.Type(id), x)) {
 			kept = append(kept, id)
 			continue
 		}
@@ -551,6 +562,12 @@ func (a *Arena) join(j joining, x Type) (Type, bool) {
 	}
 	a.scratch = append(a.scratch, x.id)
 	return x, false
+}
+
+// withoutArguments tells whether a type is the class of a generic one with nothing said of its
+// arguments, which each of the two is taken to hold the other of.
+func withoutArguments(t, generic Type) bool {
+	return t.Kind() == KindNamed && generic.Kind() == KindNamed && t.Len() == 0 && generic.Len() > 0 && t.Late() == generic.Late() && strings.EqualFold(t.Class(), generic.Class())
 }
 
 func (a *Arena) absorbed(container, x Type) Type {
@@ -827,6 +844,9 @@ func wholeFloats(r Range) bool {
 }
 
 func (a *Arena) mergeNamed(y, x Type) (Type, bool) {
+	if withoutArguments(y, x) || withoutArguments(x, y) {
+		return a.named(y.Class(), y.Late(), y.n().flags&x.n().flags&flagInstance, nil), true
+	}
 	if !sameGeneric(y, x) || y.Len() == 0 {
 		return Type{}, false
 	}
@@ -900,7 +920,25 @@ func (a *Arena) ListKey(lists Type) Type {
 	return key
 }
 
+// shapeParams gives what the keys and the values of a shape are together. It is remembered of
+// heavy shapes, as each level of nested ones asks for it several times.
 func (a *Arena) shapeParams(shape Type) (Type, Type) {
+	if shape.a != a || shape.n().weight <= heavyWeight {
+		return a.shapeParamsAnew(shape)
+	}
+	of := settledID{ID: shape.id, settings: a.settings()}
+	if held, ok := a.spread[of]; ok {
+		return a.Type(held.key), a.Type(held.value)
+	}
+	key, value := a.shapeParamsAnew(shape)
+	if a.spread == nil {
+		a.spread = map[settledID]arrayParts{}
+	}
+	a.spread[of] = arrayParts{key: key.id, value: value.id}
+	return key, value
+}
+
+func (a *Arena) shapeParamsAnew(shape Type) (Type, Type) {
 	var key, value Type
 	for at := range shape.Len() {
 		item := shape.At(at)
@@ -916,17 +954,33 @@ func (a *Arena) shapeParams(shape Type) (Type, Type) {
 	return key, value
 }
 
+// settings are what an arena is set to make of types that it joins.
+type settings struct{ apart, exact, joins, signed bool }
+
+func (a *Arena) settings() settings {
+	return settings{apart: a.apart, exact: a.exact, joins: a.joins, signed: a.signed}
+}
+
+// settledID is a type for which something was worked out, and what the arena was set to then.
+type settledID struct {
+	ID
+	settings
+}
+
+// arrayParts are the types of the keys and of the values of an array.
+type arrayParts struct{ key, value ID }
+
 // mergedPair is two arrays that were merged, and what their arena was set to make of it.
 type mergedPair struct {
-	y, x                        ID
-	apart, exact, joins, signed bool
+	y, x ID
+	settings
 }
 
 func (a *Arena) mergeArrays(y, x Type) Type {
 	if !heavy(y, x) {
 		return a.mergeArraysAnew(y, x)
 	}
-	pair := mergedPair{y: a.own(y), x: a.own(x), apart: a.apart, exact: a.exact, joins: a.joins, signed: a.signed}
+	pair := mergedPair{y: a.own(y), x: a.own(x), settings: a.settings()}
 	if merged, ok := a.merged[pair]; ok {
 		return a.Type(merged)
 	}
@@ -967,13 +1021,14 @@ func (a *Arena) mergeShapes(y, x Type) Type {
 		match, _ := inX.item(item.Key(), at)
 		a.mergeItem(item, match, x, &absorbed)
 	}
+	shared := len(a.parts)
 	for at := range x.Len() {
 		if item := x.At(at); !inY.holds(item.Key(), at) {
 			a.mergeItem(item, Type{}, y, &absorbed)
 		}
 	}
 	spec := ShapeSpec{Items: a.parts[mark:], List: y.IsList() && x.IsList(), Unsealed: y.Unsealed() || x.Unsealed(), NonEmpty: y.NonEmpty() && x.NonEmpty(), UnorderedKeys: !sharesKeyOrder(y, x), NextKey: a.NextKeys(y, x)}
-	if !spec.UnorderedKeys && len(spec.Items) > y.Len() {
+	if !spec.UnorderedKeys && len(a.parts) > shared {
 		inKeyOrder(spec.Items, interleavedKeys(y, x))
 	}
 	if spec.Unsealed && !restless(y) && !restless(x) {

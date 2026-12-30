@@ -440,12 +440,13 @@ func (a *Analyzer) arguments(list ast.ArgList, s *scope, d declared) []argument 
 		if arg.Value().Kind() == ast.KindClosure {
 			args[i].priced = a.withoutStandIns(a.closurePriced)
 		}
-		a.closureParams, a.closurePlace, a.closurePriced, a.made, a.runsAtOnce = nil, lambdaPlace{}, types.Type{}, nil, false
+		a.closureParams, a.closureBeside, a.closurePlace, a.closurePriced, a.made, a.runsAtOnce = nil, lambdaBeside{}, lambdaPlace{}, types.Type{}, nil, false
 	}
 	return args
 }
 
 func (a *Analyzer) frameLambda(d declared, i int, args []argument) {
+	a.closureBeside = a.besideHanded(d, i, args)
 	a.staticClosure(d, i, args[i])
 	if this, scope, ok := a.closureBinding(d, i, args); ok {
 		a.closureThis, a.closureScope = this, scope
@@ -767,7 +768,7 @@ func (a *Analyzer) probeClosure(value ast.Expr, params []types.Type, s *scope) t
 	if inferred := a.closurePriced; value.Kind() == ast.KindClosure && !inferred.IsNil() {
 		closure = inferred
 	}
-	a.closureParams, a.closurePriced = nil, types.Type{}
+	a.closureParams, a.closureBeside, a.closurePriced = nil, lambdaBeside{}, types.Type{}
 	a.release(probe)
 	a.issues, a.flow.thrown, a.flow.points = a.issues[:issues], a.flow.thrown[:thrown], a.flow.points[:points]
 	return closure
@@ -2475,7 +2476,9 @@ func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
 		a.handed = handedOver
 		now := a.calledNow
 		a.calledNow = c.Callee().Span()
+		captures := a.capturesOfCall(c, s)
 		callable := a.expr(c.Callee(), s)
+		a.closureRead(&captures, s)
 		a.handed, a.calledNow = handed, now
 		a.invocable(callable, c.Callee().Span(), s)
 		if object := a.without(callable, types.KindNull); a.allOf(object, a.invokableObject) {
@@ -2492,6 +2495,7 @@ func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
 		called.lambda = c.Callee()
 		args := a.arguments(c.Args(), s, called)
 		defer a.dropArguments(args)
+		a.holdAgain(captures.behind, s)
 		a.valuesHanded(called, args, s)
 		a.referencesKept(called, args, s)
 		a.observeCaptures(c.Callee(), s)
@@ -4125,7 +4129,10 @@ func (a *Analyzer) onObjects(object types.Type, nullsafe bool, at ast.Span, x ac
 		return types.Type{}
 	}
 	if object.Benevolent() && others > 0 {
-		nulls, invalid = 0, types.Type{}
+		invalid = types.Type{}
+		if !nullsafe {
+			nulls = 0
+		}
 	}
 	if !invalid.IsNil() && others == 0 {
 		a.report(typed(c.invalid, at, x.name, x.describing(object)))
@@ -5120,8 +5127,30 @@ func (a *Analyzer) checksNameless(object ast.Expr, held types.Type) bool {
 	return a.infersAsPsalm() && !a.uncheckedMixed(held) && !isThis(object, a.src.Text)
 }
 
+// fetchNamed reads a property by its name. PHP gives an empty element for a child that an XML
+// element does not have, and null for what is read from that one.
 func (a *Analyzer) fetchNamed(p ast.PropertyFetch, object types.Type, name string, linked bool, s *scope) types.Type {
-	return a.onObjects(object, p.Nullsafe(), p.Span(), access{kind: propertyAccess, name: name, at: p.Span(), object: p.Object(), linked: linked}, s)
+	child := a.onObjects(object, p.Nullsafe(), p.Span(), access{kind: propertyAccess, name: name, at: p.Span(), object: p.Object(), linked: linked}, s)
+	if !a.mayBeMissing(p.Object(), object) || a.undefinedRead != definedRead || a.leadsToWrite(p) {
+		return child
+	}
+	return a.failing(child)
+}
+
+// mayBeMissing tells whether an XML element is one that its parent may not have. What children()
+// and attributes() give is there for every element that is, which only a proof asks for.
+func (a *Analyzer) mayBeMissing(element ast.Expr, held types.Type) bool {
+	return (element.Kind() == ast.KindPropertyFetch || a.strict&StrictBuiltins != 0) &&
+		held.Benevolent() && a.anyOf(held, isNull) && a.anyOf(held, a.holdsXML)
+}
+
+// leadsToWrite tells whether a property is read on the way to what is written.
+func (a *Analyzer) leadsToWrite(p ast.PropertyFetch) bool {
+	if a.pursued.IsNil() {
+		return false
+	}
+	read, written := p.Span(), a.pursued.Span()
+	return read.Start == written.Start && read.End <= written.End
 }
 
 func (a *Analyzer) extensionProperty(x MemberAccess) (types.Type, bool) {
@@ -6050,7 +6079,7 @@ func (a *Analyzer) constFetch(c ast.ConstFetch, s *scope) types.Type {
 		return a.arena.UnresolvedMixed()
 	}
 	a.used(usage{doc: k.Doc(), file: k.File(), owner: k.Name(), kind: builtins.KindConstant, what: subject{name: k.Name()}}, c.Span())
-	return a.heldConstant(k.Name(), a.constantType(k), a.fullyQualified(c), s)
+	return a.heldConstant(k.Name(), a.constantType(k), s)
 }
 
 func (a *Analyzer) constantNamed(n ast.Name) (codex.Constant, string, bool) {

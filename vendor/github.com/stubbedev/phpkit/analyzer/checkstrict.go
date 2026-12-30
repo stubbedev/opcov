@@ -32,6 +32,7 @@ const (
 	msgUselessCast        = "%s converts a value that is already %s"
 	msgNonNumeric         = "%s expects a number, %s given"
 	msgDynamicStaticCall  = "static method %s::%s is called on an object"
+	msgClosureUsesThis    = "the closure takes $this as $%s, but has $this itself"
 	msgConstructorCall    = "__construct is called outside of a child class constructor"
 	msgMissingParentCall  = "%s::__construct does not call the constructor of %s"
 	msgLooseArgument      = "%s compares loosely unless its argument %d is true"
@@ -147,52 +148,7 @@ func (a *Analyzer) checkDynamicName(name ast.Expr, t types.Type, accessed string
 	}
 }
 
-// mayBeIntKey tells whether an expression is the key of an array that a foreach or a function
-// reads, where PHP gives an int for a string such as "5".
-func (a *Analyzer) mayBeIntKey(e ast.Expr, held types.Type, s *scope) bool {
-	if !a.anyOf(held, mayBecomeInteger) {
-		return false
-	}
-	if name, args, called := a.calledFunction(e); called {
-		return keyReaders[name] && args.Args().Len() > iteratedArg && a.readsIntKeys(args.Args().At(iteratedArg).Value(), s)
-	}
-	v, ok := ast.As[ast.Variable](e)
-	if !ok {
-		return false
-	}
-	name := ast.VariableName(a.src.Text, v)
-	names := func(target ast.Expr) bool {
-		v, ok := ast.As[ast.Variable](target)
-		return ok && ast.VariableName(a.src.Text, v) == name
-	}
-	return s.holdsBinding(name, boundByForeach) && slices.ContainsFunc(a.exits[a.fn.exits:], func(e exit) bool {
-		f, loops := ast.As[ast.Foreach](e.stmt)
-		if !loops {
-			return false
-		}
-		if names(f.Key()) {
-			return a.readsIntKeys(f.Subject(), s)
-		}
-		called, args, ok := a.calledFunction(f.Subject())
-		return ok && called == functionArrayKeys && args.Args().Len() > iteratedArg && names(f.Value()) && a.readsIntKeys(args.Args().At(iteratedArg).Value(), s)
-	})
-}
-
-// keyReaders are the functions that give a key of the array they are given first.
-var keyReaders = map[string]bool{functionArrayKeyFirst: true, functionArrayKeyLast: true, functionKey: true}
-
-func (a *Analyzer) readsIntKeys(array ast.Expr, s *scope) bool {
-	return a.hidesIntKeys(a.expand(a.quietly(array, s).typ))
-}
-
-// hidesIntKeys tells whether the keys of an iterable are declared as strings only. Where
-// ints are declared too, a string is one that a test left over.
-func (a *Analyzer) hidesIntKeys(t types.Type) bool {
-	key, _ := a.keyValue(t)
-	return a.allOf(key, isString) && a.anyOf(t, func(atom types.Type) bool { return isArray(atom) || takesIterable(atom) })
-}
-
-func (a *Analyzer) uselessCast(c ast.Cast, operand types.Type, s *scope) {
+func (a *Analyzer) uselessCast(c ast.Cast, operand types.Type) {
 	if isUnknown(operand) || operand.Kind() == types.KindNever || !a.reports(codes(UselessCast)) {
 		return
 	}
@@ -213,7 +169,7 @@ func (a *Analyzer) uselessCast(c ast.Cast, operand types.Type, s *scope) {
 	default:
 		return
 	}
-	if a.allOf(operand, held) && !a.mayBeIntKey(c.Operand(), operand, s) {
+	if a.allOf(operand, held) {
 		a.breach(UselessCast, c.Span(), msgUselessCast, c.Token().Text(), operand.Describe())
 	}
 }

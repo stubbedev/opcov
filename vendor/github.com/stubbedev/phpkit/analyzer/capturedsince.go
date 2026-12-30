@@ -19,28 +19,65 @@ type sinceWrite struct {
 // writtenSince finds where a function writes variables other than in the closures that capture
 // them by value.
 type writtenSince struct {
-	a      *Analyzer
-	writes []sinceWrite
-	loops  []ast.Span
-	runs   []callRun
+	a     *Analyzer
+	body  ast.Node
+	stmts ast.Nodes[ast.Stmt]
+	read  bool
+	// repeats tells that a label may have any code run again.
+	repeats bool
+	writes  []sinceWrite
+	loops   []ast.Span
+	runs    []callRun
 }
 
 // callRun is a closure that a call runs, and is done with when it returns.
 type callRun struct{ closure, call ast.Span }
 
+// mayDrop tells whether a closure captures anything that its function may not write behind it.
+func (s *closureSite) mayDrop() bool { return s.escapes && !s.opened && len(s.captures) > 0 }
+
 // dropUnwritten leaves out the captures of escaped closures that nothing writes once the closure
 // is there: they hold what they held when it was made, or what it writes itself.
-func (c *closureSites) dropUnwritten(body ast.Node, stmts ast.Nodes[ast.Stmt]) {
-	if !slices.ContainsFunc(c.sites, func(site closureSite) bool { return site.escapes && len(site.captures) > 0 }) || c.a.repeatsLabel(stmts) {
+func (c *closureSites) dropUnwritten(w *writtenSince) {
+	if !slices.ContainsFunc(c.sites, func(site closureSite) bool { return site.mayDrop() }) {
 		return
 	}
-	w := writtenSince{a: c.a}
-	ast.Walk(body, w.visit)
+	if w.once(); w.repeats {
+		return
+	}
 	for i := range c.sites {
-		if site := &c.sites[i]; site.escapes {
+		if site := &c.sites[i]; site.mayDrop() {
 			site.captures = slices.DeleteFunc(site.captures, func(capture written) bool { return !w.writesSince(capture.variable, site.span) })
 		}
 	}
+}
+
+// once reads the function when something is asked of it first.
+func (w *writtenSince) once() {
+	if w.read {
+		return
+	}
+	w.read = true
+	if w.repeats = w.a.repeatsLabel(w.stmts); !w.repeats {
+		ast.Walk(w.body, w.visit)
+	}
+}
+
+// lasts gives where a closure is done with for good: behind the call that runs it and the loops
+// around that, or never.
+func (w *writtenSince) lasts(made ast.Span) uint32 {
+	w.once()
+	at := slices.IndexFunc(w.runs, func(r callRun) bool { return r.closure == made })
+	if w.repeats || at < 0 {
+		return math.MaxUint32
+	}
+	end := w.runs[at].call.End
+	for _, loop := range w.loops {
+		if loop.Covers(made) {
+			end = max(end, loop.End)
+		}
+	}
+	return end
 }
 
 func (w *writtenSince) writesSince(name string, made ast.Span) bool {
@@ -116,6 +153,9 @@ func (w *writtenSince) given(args ast.ArgList) {
 
 // called notes what a call may write, and the closures that a builtin function is done with.
 func (w *writtenSince) called(call ast.Call) {
+	if closure, ok := ast.As[ast.Closure](call.Callee()); ok && generates(closure.Node()) != generatorYes {
+		w.runs = append(w.runs, callRun{closure: closure.Span(), call: call.Span()})
+	}
 	callee, named := ast.As[ast.ConstFetch](call.Callee())
 	if !named {
 		w.given(call.Args())

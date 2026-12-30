@@ -32,7 +32,7 @@ func (a *Analyzer) generalizeUnsettled(next, head *scope) (settled bool) {
 		case v.path:
 			next.vars.remove(i)
 		default:
-			next.vars.edit(i).valued = held.with(v.valued, a.joinedForm)
+			next.vars.edit(i).valued = a.together(held.valued, v.valued, a.joinedForm)
 		}
 	}
 	a.settleReferences(next)
@@ -42,6 +42,14 @@ func (a *Analyzer) generalizeUnsettled(next, head *scope) (settled bool) {
 // keepFacts keeps only the facts that the other scope knows as well.
 func (s *scope) keepFacts(other *scope) {
 	s.facts = slices.DeleteFunc(s.facts, func(f fact) bool { return !slices.Contains(other.facts, f) })
+}
+
+// limitFacts keeps only the facts that the round before knew as well, once a loop has had its
+// rounds to learn them.
+func (s *scope) limitFacts(before *scope, round int) {
+	if round > narrowsUntil {
+		s.keepFacts(before)
+	}
 }
 
 func (a *Analyzer) joinedForm(before, after types.Type) types.Type {

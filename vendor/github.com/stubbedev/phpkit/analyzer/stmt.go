@@ -16,10 +16,7 @@ func (a *Analyzer) stmt(st ast.Stmt, s *scope) {
 	if st.IsNil() {
 		return
 	}
-	constants := a.inheritConstants(s)
-	declares := a.declaration(st.Node(), s)
-	a.constants = a.constants[:constants]
-	if declares {
+	if a.declaration(st.Node(), s) {
 		return
 	}
 	a.noteSkipped(st, s.exited)
@@ -580,7 +577,7 @@ func (a *Analyzer) dispatch(st ast.Stmt, s *scope) {
 				a.thisNamed(name, useGlobal, st.Span())
 				a.fn.globals = append(a.fn.globals, name)
 				a.releasedRuns(v, s)
-				s.letGo(name)
+				s.detach(name)
 				s.set(name, a.globalType(name))
 				a.definedIn(variable, s)
 				s.expose(name)
@@ -609,7 +606,7 @@ func (a *Analyzer) dispatch(st ast.Stmt, s *scope) {
 				held = a.annotatedValue(token.TextNone, held)
 			}
 			a.releasedRuns(v.Var().Expr(), s)
-			s.letGo(name)
+			s.detach(name)
 			s.set(name, held)
 			a.definedIn(v.Var(), s)
 			s.expose(name)
@@ -776,17 +773,15 @@ func (a *Analyzer) branch(cond ast.Expr, s *scope) *scope {
 	if s.exited {
 		return a.clone(s)
 	}
-	held := a.expr(cond, s)
+	held, end := a.test(cond, s)
 	a.booleanOperand(held, token.If.Text(), cond.Span())
 	a.riskyOperand(cond, a.takenType(cond, held, s))
 	truth := a.truthAfter(cond)
 	if !a.checked(cond) {
 		a.condition(cond, truth)
 	}
-	then := a.clone(s)
 	untracked := a.untrackedItems(cond, s, branching)
-	a.narrow(cond, then, true)
-	a.narrow(cond, s, false)
+	then := a.parted(cond, end, s)
 	a.forgetUntracked(untracked, then, s)
 	a.typedByLastAlternatives(cond, s)
 	excludeArm(truth, then, s)
@@ -1006,7 +1001,7 @@ func (a *Analyzer) returnStmt(r ast.Return, s *scope) {
 		a.noteReturned(t)
 		a.flow.returned = append(a.flow.returned, a.returnedApart(r.Value(), t, s))
 	}
-	a.flow.overflown |= held.overflows
+	a.flow.overflown |= held.gathered()
 	a.flow.doubtful = a.flow.doubtful || held.doubted
 	a.flow.missable = a.flow.missable || held.missable
 	a.referencesLeft(s)

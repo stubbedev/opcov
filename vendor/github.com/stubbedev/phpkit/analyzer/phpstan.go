@@ -1159,7 +1159,7 @@ var phpstanIdentifiers = []identifier{
 	{idMethodOverride, []Code{InvalidOverrideAttribute}},
 	{idParameterSuperglobal, []Code{InvalidVariableName}},
 	{idParameterThis, []Code{InvalidVariableName}},
-	{idClosureUseThis, []Code{InvalidVariableName}},
+	{idClosureUseThis, []Code{InvalidVariableName, ClosureUsesThis}},
 	{idClosureUseSuperGlobal, []Code{InvalidVariableName}},
 	{idAssignThis, []Code{InvalidVariableName}},
 	{idGlobalThis, []Code{InvalidVariableName}},

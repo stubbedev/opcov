@@ -313,7 +313,7 @@ func (a *Analyzer) exprType(e ast.Expr, s *scope) types.Type {
 		a.deprecatedCast(c)
 		mark := len(a.flow.evaluated)
 		operand := a.expr(c.Operand(), s)
-		a.uselessCast(c, a.withOverflow(a.evaluated(c.Operand(), mark)), s)
+		a.uselessCast(c, a.withOverflow(a.evaluated(c.Operand(), mark)))
 		switch c.Token() {
 		case token.StringCast:
 			a.convertsToString(operand, conversionCast, c.Span())
@@ -337,6 +337,7 @@ func (a *Analyzer) exprType(e ast.Expr, s *scope) types.Type {
 		a.readLast(i.Operand(), i.Class(), s)
 		a.expr(i.Operand(), s)
 		target, known := a.class(i.Class(), s)
+		s.cameToItsPlace(i.Class())
 		if known && !target.dynamic {
 			a.traitAsClass(target.class, i.Class().Span(), InvalidTraitUse)
 		}
@@ -399,6 +400,9 @@ func (a *Analyzer) exprType(e ast.Expr, s *scope) types.Type {
 		value := a.yieldedPart(y.Value(), a.givenBack(y.Value(), s, a.yieldTarget), (*types.Arena).Null)
 		a.yielded(y.Span(), key, value)
 		a.generate(key, value)
+		if !y.Value().IsNil() {
+			a.flow.overflown |= a.after(y.Value(), value).overflows
+		}
 		a.handedOver(s)
 		return a.orNext(a.generatorPart(a.expand(a.fn.returns), generatorSend))
 	case ast.KindYieldFrom:
@@ -446,7 +450,7 @@ func (a *Analyzer) exprType(e ast.Expr, s *scope) types.Type {
 		c := ast.Narrow[ast.Closure](e)
 		a.usageParams(e, c.Params())
 		a.lambdaDeclared(c.Attrs(), c.Params(), c.ReturnType(), s)
-		a.closureUses(c)
+		a.closureUses(c, s)
 		a.closureKeeps(c, s)
 		return a.lambda(e, s)
 	case ast.KindArrowFunction:
@@ -727,7 +731,10 @@ func (a *Analyzer) assignExpr(as ast.Assign, s *scope) types.Type {
 		}
 	}
 	mark := len(a.flow.evaluated)
+	pursued := a.pursued
+	a.pursued = as.Target()
 	result := a.binary(compoundOps[op], as.Target(), as.Value(), s)
+	a.pursued = pursued
 	value := normalized(result, a.nativeBinary(compoundOps[op], as.Target(), as.Value(), result, mark)).doubting(a.flow.doubts && a.doubtedSince(mark))
 	if holdsInt(result) {
 		value = value.overflowing(a.operationOverflows(compoundOps[op], a.evaluated(as.Target(), mark), a.evaluated(as.Value(), mark)))
@@ -805,12 +812,33 @@ func readLate(key ast.Expr) bool {
 	return false
 }
 
-// readLast evaluates what follows a plain variable that it writes to first, for PHP reads that one
-// only when it comes to the operator between them.
+// readLast evaluates what follows a plain variable that it may write to first, for PHP reads that
+// one only when it comes to the operator between them. Code that it calls may write to it by a
+// reference.
 func (a *Analyzer) readLast(first, following ast.Expr, s *scope) {
-	if first.Kind() == ast.KindVariable && !following.IsNil() && a.rewrites(following, first) {
+	if first.Kind() != ast.KindVariable || following.IsNil() {
+		return
+	}
+	if evaluates(following, func(inner ast.Expr) bool { return runsOtherCode(inner) || a.writesTo(inner, first) }) {
 		a.evaluateFirst(following, s)
 	}
+}
+
+// cameToItsPlace no longer holds what an expression gave that was evaluated first, unless it
+// writes: a test of it learns more once the call in it has checked its arguments.
+func (s *scope) cameToItsPlace(e ast.Expr) {
+	at := slices.IndexFunc(s.effects, func(taken evaluation) bool { return taken.id == e.ID() })
+	if at >= 0 && !changes(e) {
+		s.effects = slices.Delete(s.effects, at, at+1)
+	}
+}
+
+func runsOtherCode(e ast.Expr) bool {
+	switch e.Kind() {
+	case ast.KindNew, ast.KindInclude, ast.KindEval:
+		return true
+	}
+	return isCall(e)
 }
 
 // evaluateFirst evaluates what comes to its place in a statement only later, and which holds
@@ -824,27 +852,39 @@ func (a *Analyzer) evaluateFirst(e ast.Expr, s *scope) {
 
 // changes tells whether evaluating an expression writes to a variable.
 func changes(e ast.Expr) bool {
-	return anyWrite(e, func(ast.Expr) bool { return true })
+	return evaluates(e, func(inner ast.Expr) bool { return !writtenBy(inner).IsNil() })
 }
 
 // rewrites tells whether evaluating an expression writes to a variable that another one has.
 func (a *Analyzer) rewrites(e, other ast.Expr) bool {
-	return anyWrite(e, func(target ast.Expr) bool { return a.sharesVariable(target, other) })
+	return evaluates(e, func(inner ast.Expr) bool { return a.writesTo(inner, other) })
 }
 
-// anyWrite tells whether there is such a target among those that an expression writes to.
-func anyWrite(e ast.Expr, such func(target ast.Expr) bool) bool {
+func (a *Analyzer) writesTo(e, other ast.Expr) bool {
+	target := writtenBy(e)
+	return !target.IsNil() && a.sharesVariable(target, other)
+}
+
+// writtenBy gives what an assignment or a step writes to.
+func writtenBy(e ast.Expr) ast.Expr {
+	if as, assigns := ast.As[ast.Assign](e); assigns {
+		return as.Target()
+	}
+	if target, _, steps := stepped(e); steps {
+		return target
+	}
+	return ast.Expr{}
+}
+
+// evaluates tells whether there is such an expression among those that evaluating one evaluates.
+func evaluates(e ast.Expr, such func(inner ast.Expr) bool) bool {
 	found := false
 	ast.Walk(e, func(n ast.Node) bool {
 		inner, ok := ast.As[ast.Expr](n)
 		if found || !ok {
 			return !found
 		}
-		target, _, writes := stepped(inner)
-		if as, assigns := ast.As[ast.Assign](inner); assigns {
-			target, writes = as.Target(), true
-		}
-		found = writes && such(target)
+		found = such(inner)
 		return !found && !isLambda(inner)
 	})
 	return found
@@ -1134,7 +1174,7 @@ func (a *Analyzer) writeTarget(target ast.Expr, value valued, s *scope) {
 			}
 			outer := a.silence(createdOffsetCodes)
 			container := a.createdBy(d.Array(), s)
-			key := a.evaluate(d.Dim(), s)
+			key := a.keyAmong(a.evaluate(d.Dim(), s), container.typ)
 			a.noteKey(d.Dim(), key.typ)
 			a.silent = outer
 			at := a.offsetTarget(d, container.typ, key.typ, s)
@@ -1212,7 +1252,7 @@ func (a *Analyzer) writeTarget(target ast.Expr, value valued, s *scope) {
 		}
 		var key valued
 		if !d.Dim().IsNil() {
-			key = a.evaluate(d.Dim(), s)
+			key = a.keyAmong(a.evaluate(d.Dim(), s), current.typ)
 			a.noteKey(d.Dim(), key.typ)
 		}
 		at := a.offsetTarget(d, current.typ, key.typ, s)
@@ -2343,6 +2383,7 @@ func (a *Analyzer) binary(op token.Kind, left, right ast.Expr, s *scope) types.T
 	}
 	a.readLast(left, right, s)
 	l, r := a.expr(left, s), a.expr(right, s)
+	s.cameToItsPlace(right)
 	at := ast.Span{Start: left.Span().Start, End: right.Span().End}
 	if !appends(left) {
 		a.operands(op, l, r, at)
@@ -2476,34 +2517,57 @@ func isString(t types.Type) bool {
 func (a *Analyzer) shortCircuit(op token.Kind, left, right ast.Expr, s *scope) {
 	at := ast.Span{Start: left.Span().Start, End: right.Span().End}
 	continueWhen := op.Connective() == token.BooleanAnd
-	awaited := right == a.awaited
+	awaited, tested := right == a.awaited, a.testing
+	a.testing = false
 	inner, chained := ast.As[ast.Binary](left)
 	chained = chained && inner.Op().Connective() == op.Connective()
 	a.awaited = ast.Expr{}
 	if chained {
-		a.awaited = inner.Right()
+		a.awaited, a.testing = inner.Right(), tested
 	}
 	conjoined := right == a.loopTail
 	if conjoined {
 		a.loopTail = conjoinedTail(left)
 	}
 	held := a.expr(left, s)
+	a.testing = false
 	ruled := a.truthAfter(left)
 	a.booleanOperand(held, op.Text(), at)
 	taken := a.takenType(left, held, s)
-	rest := a.passed
-	a.passed = nil
-	if !chained || rest == nil {
+	before := a.chainEnd
+	a.chainEnd = chainEnd{}
+	var rest *scope
+	if chained && before.reached != nil {
+		rest = a.passed(before)
+	} else {
 		rest = a.clone(s)
 		a.passTest(left, rest, continueWhen)
 	}
+	var run operandRun
+	if tested {
+		run.before = a.clone(rest)
+	}
 	a.excludeOperand(ruled, continueWhen, rest)
+	if tested && rest.dead != run.before.dead {
+		a.release(run.before)
+		run, tested = operandRun{}, false
+		a.operandRuns = append(a.operandRuns, run)
+	}
 	if conjoined {
 		a.loopTail = conjoinedTail(right)
 	}
 	outer := a.excludeEvaluated(false, ruled.natively == skipping(continueWhen), rest)
-	continued := a.optionalOperand(right, s, rest)
+	continued := a.optionalOperand(right, rest)
+	var replaced []replacedValue
+	if awaited {
+		replaced = slices.Clone(a.flow.replaced)
+	}
+	a.replacedBefore(right, s)
 	rest.exclusion = outer
+	if tested {
+		run.after, run.truth = a.clone(rest), a.truthAfter(right)
+		a.operandRuns = append(a.operandRuns, run)
+	}
 	a.booleanOperand(continued, op.Text(), at)
 	if !conjoined {
 		a.riskyOperand(left, taken)
@@ -2535,11 +2599,86 @@ func (a *Analyzer) shortCircuit(op token.Kind, left, right ast.Expr, s *scope) {
 			a.release(rest)
 			rest = excluded
 		}
-		a.passTest(right, rest, continueWhen)
-		a.passed = rest
+		a.chainEnd = chainEnd{last: right, and: continueWhen, reached: rest, replaced: replaced}
 		return
 	}
 	a.release(rest)
+}
+
+// chainEnd is what the evaluation of a chain leaves where all of its operands but the last are
+// known to have passed, with the values that its assignments replaced there. Runs are those of
+// the operands but the first.
+type chainEnd struct {
+	last     ast.Expr
+	and      bool
+	reached  *scope
+	replaced []replacedValue
+	runs     []operandRun
+}
+
+// passed gives the scope in which the last operand passed as well.
+func (a *Analyzer) passed(end chainEnd) *scope {
+	outer := a.flow.replaced
+	a.flow.replaced = end.replaced
+	a.passTest(end.last, end.reached, end.and)
+	a.flow.replaced = outer
+	return end.reached
+}
+
+// test evaluates a condition, and gives what it leaves if it is a chain.
+func (a *Analyzer) test(cond ast.Expr, s *scope) (types.Type, chainEnd) {
+	if chain, ok := ast.As[ast.Binary](cond); ok && shortCircuitOperator(chain.Op()) {
+		a.awaited, a.testing = chain.Right(), connectsAtMost(chain, heldOperands)
+	}
+	from := len(a.operandRuns)
+	held := a.expr(cond, s)
+	end := a.chainEnd
+	a.awaited, a.testing, a.chainEnd = ast.Expr{}, false, chainEnd{}
+	end.runs = a.operandRuns[from:]
+	if end.reached != nil {
+		end.reached.exclusion = s.exclusion
+	}
+	return held, end
+}
+
+// parted gives the scope in which a condition holds, and leaves in s what is known where it does
+// not.
+func (a *Analyzer) parted(cond ast.Expr, end chainEnd, s *scope) *scope {
+	if end.reached == nil {
+		holds := a.clone(s)
+		a.narrow(cond, holds, true)
+		a.narrow(cond, s, false)
+		return holds
+	}
+	chain := ast.Narrow[ast.Binary](cond)
+	if end.and {
+		holds := a.passed(end)
+		a.failed(chain, end.runs, s, false)
+		return holds
+	}
+	holds := a.clone(s)
+	a.failed(chain, end.runs, holds, true)
+	a.replace(s, a.passed(end))
+	return holds
+}
+
+// failed narrows by a chain of which one operand did not pass.
+func (a *Analyzer) failed(chain ast.Binary, runs []operandRun, s *scope, truthy bool) {
+	from := len(a.operandRuns) - len(runs)
+	if slices.ContainsFunc(runs, func(r operandRun) bool { return r.before == nil }) {
+		for _, run := range runs {
+			if run.before != nil {
+				a.release(run.before)
+				a.release(run.after)
+			}
+		}
+		runs = nil
+	}
+	recorded := slices.Clone(a.flow.replaced)
+	a.eitherFailed(chain, runs, s, truthy)
+	a.flow.replaced = append(a.flow.replaced[:0], recorded...)
+	clear(a.operandRuns[from:])
+	a.operandRuns = a.operandRuns[:from]
 }
 
 func conjoinedTail(test ast.Expr) ast.Expr {
@@ -3081,7 +3220,7 @@ func skipping(continueWhen bool) types.Truth {
 func (a *Analyzer) ternary(t ast.Ternary, s *scope) types.Type {
 	target, expected := a.branchTarget, a.closureParams
 	a.branchTarget, a.closureParams = ast.Expr{}, nil
-	cond := a.expr(t.Cond(), s)
+	cond, end := a.test(t.Cond(), s)
 	condition := a.after(t.Cond(), cond)
 	if t.Then().IsNil() {
 		a.breach(DisallowedConstruct, t.Span(), msgDisallowed, constructShortTernary)
@@ -3090,10 +3229,9 @@ func (a *Analyzer) ternary(t ast.Ternary, s *scope) types.Type {
 	}
 	a.riskyOperand(t.Cond(), a.takenType(t.Cond(), cond, s))
 	truth := a.truthAfter(t.Cond())
-	whenTrue, whenFalse := a.clone(s), a.clone(s)
+	whenFalse := a.clone(s)
 	untracked := a.untrackedItems(t.Cond(), s, branching)
-	a.narrow(t.Cond(), whenTrue, true)
-	a.narrow(t.Cond(), whenFalse, false)
+	whenTrue := a.parted(t.Cond(), end, whenFalse)
 	a.forgetUntracked(untracked, whenTrue, whenFalse)
 	a.typedByLastAlternatives(t.Cond(), whenFalse)
 	excludeArm(truth, whenTrue, whenFalse)
@@ -3132,7 +3270,7 @@ func (a *Analyzer) ternary(t ast.Ternary, s *scope) types.Type {
 	a.release(whenFalse)
 	whenTrue.exclusion = s.exclusion
 	a.replace(s, whenTrue)
-	joined := then.with(otherwise, a.either)
+	joined := a.together(then, otherwise, a.either)
 	result := valued{
 		typ:    reached(a.reaching(truth), then.typ, otherwise.typ, joined.typ),
 		native: reached(truth.natively, then.native, otherwise.native, joined.native),
@@ -3162,7 +3300,9 @@ func (a *Analyzer) dimFetch(d ast.ArrayDimFetch, s *scope) types.Type {
 	a.readLast(d.Array(), d.Dim(), s)
 	link := a.enterLink()
 	array := a.receiver(d.Array(), s)
-	return a.leaveLink(link, a.dimFetchOn(d, array, s))
+	item := a.dimFetchOn(d, array, s)
+	s.cameToItsPlace(d.Dim())
+	return a.leaveLink(link, item)
 }
 
 func (a *Analyzer) dimFetchOn(d ast.ArrayDimFetch, array types.Type, s *scope) types.Type {
@@ -3616,7 +3756,7 @@ func (a *Analyzer) leaveLambda(outer lambdaFrame, params ast.Nodes[ast.Param], b
 func (a *Analyzer) closure(c ast.Closure, s *scope, reading rereadAt) types.Type {
 	this, bound := a.takeThis(s)
 	defer a.rescoped(a.takeScope())()
-	expected, sent, site, place := a.closureParams, a.closureReturn, a.closureSite, a.closurePlace
+	expected, beside, sent, site, place := a.closureParams, a.closureBeside, a.closureReturn, a.closureSite, a.closurePlace
 	a.closureReturn = types.Type{}
 	mark := len(a.declared)
 	defer func() { a.declared = a.declared[:mark] }()
@@ -3635,7 +3775,7 @@ func (a *Analyzer) closure(c ast.Closure, s *scope, reading rereadAt) types.Type
 		thrown = &thrownCaptures{atOnce: atOnce}
 	}
 	pass := func() (valued, []valued) {
-		a.closureParams, a.closureSite, a.closurePlace = expected, site, place
+		a.closureParams, a.closureBeside, a.closureSite, a.closurePlace = expected, beside, site, place
 		return a.closurePass(c, s, closing{this: this, bound: bound, refs: refs, doubts: doubts, atOnce: atOnce, sent: sent, made: made, thrown: thrown})
 	}
 	held, settled := valued{}, false
@@ -4071,13 +4211,13 @@ func (a *Analyzer) returning(t types.Type) func() {
 }
 
 func (a *Analyzer) signature(ps ast.Nodes[ast.Param], s *scope, head lambdaHead) []types.Type {
-	expected, site := a.closureParams, a.closureSite
-	a.closureParams, a.closureSite = nil, nil
+	expected, beside, site := a.closureParams, a.closureBeside, a.closureSite
+	a.closureParams, a.closureBeside, a.closureSite = nil, lambdaBeside{}, nil
 	mark := len(a.typeBuf)
 	for i, p := range ps.All() {
 		a.untypedLambdaParam(p, head, i)
 		native := codex.ParamNative(a.arena, a.native(p.Type()), p.Default(), a.src.Text)
-		t, local := native, native
+		t, local, held := native, native, inRange
 		name := ast.VariableName(a.src.Text, p.Var())
 		if declared := a.lambdaParam(head, name); !declared.IsNil() {
 			t = a.narrowed(a.orMixed(native), declared)
@@ -4086,12 +4226,12 @@ func (a *Analyzer) signature(ps ast.Nodes[ast.Param], s *scope, head lambdaHead)
 			if t.IsNil() {
 				t = expected[i]
 			}
-			local = a.narrowed(t, expected[i])
+			local, held = a.narrowed(t, expected[i]), beside.of(i).accepted(native)
 			if native.IsNil() && isUnknown(t) {
 				t = types.Type{}
 			}
 		}
-		s.set(name, valued{typ: local, native: native}.each(func(t types.Type) types.Type { return a.paramType(t, variadic(p)) }))
+		s.set(name, valued{typ: local, native: native}.each(func(t types.Type) types.Type { return a.paramType(t, variadic(p)) }).overflowing(held))
 		if p.Variadic() {
 			s.bind(name, boundByVariadic)
 		}

@@ -54,11 +54,24 @@ func (a *Analyzer) openList(list types.Type) types.Type {
 	return ar.Shape(open)
 }
 
+// partlyArrayPlus adds what are arrays only in part. PHP throws where one side is an array and the
+// other is not, so next to one that always is there is only the sum of arrays.
 func (a *Analyzer) partlyArrayPlus(l, r types.Type) types.Type {
-	if a.allOf(l, isArray) || a.allOf(r, isArray) {
+	if !a.allOf(l, isArray) && !a.allOf(r, isArray) {
+		return types.Type{}
+	}
+	if a.mayHideArray(l) || a.mayHideArray(r) {
 		return a.arena.MixedArray(sizeOf(a.allOf(l, nonEmptyArray) || a.allOf(r, nonEmptyArray)))
 	}
-	return types.Type{}
+	return a.arrayPlus(a.filter(l, isArray), a.filter(r, isArray))
+}
+
+// mayHideArray tells whether a part that is not written as an array may be one, as a callable and
+// a template may.
+func (a *Analyzer) mayHideArray(t types.Type) bool {
+	return a.anyOf(t, func(atom types.Type) bool {
+		return !isArray(atom) && !neverArray(atom)
+	})
 }
 
 func (a *Analyzer) mixedArrayPlus(other types.Type) types.Type {

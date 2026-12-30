@@ -161,13 +161,15 @@ func (a *Analyzer) checkWrittenValue(d ast.ArrayDimFetch, container, value types
 }
 
 // provenPosition reports a write to a string at what may be a position before its start: PHP
-// warns and leaves the string as it is. It makes a string longer to write past the end.
+// warns and leaves the string as it is. It makes a string longer to write past the end. For what
+// may be a number instead of a string it throws.
 func (a *Analyzer) provenPosition(d ast.ArrayDimFetch, container, key types.Type) {
-	if !a.anyOf(key, mayCountFromEnd) || !a.reports(codes(UnprovenOffset)) {
+	if !a.reports(codes(UnprovenOffset)) {
 		return
 	}
+	fromEnd := a.anyOf(key, mayCountFromEnd)
 	for atom := range container.Atoms() {
-		if isString(atom) && !a.startsAfter(atom, key) {
+		if numberOrText(atom) && a.anyOf(key, isInt) || fromEnd && isString(atom) && !a.startsAfter(atom, key) {
 			a.breach(UnprovenOffset, d.Span(), msgUnprovenOffset, key, container)
 			return
 		}
@@ -452,7 +454,7 @@ func (a *Analyzer) keyFit(container types.Type, within func(fits func(types.Type
 	switch {
 	case isArray(container), isNull(container):
 		return offsetAccepted
-	case isString(container):
+	case isString(container), numberOrText(container):
 		return offsetFits(within(func(key types.Type) bool { return isInt(key) || key.Kind() == types.KindArrayKey }))
 	}
 	return a.offsetSetFit(container, offsetSetKey, func(declared types.Type) bool {

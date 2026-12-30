@@ -163,7 +163,7 @@ func (a *Analyzer) surelyRefused(demands []demanded, param string, passed valued
 	if first == nil {
 		return nil
 	}
-	for possible := range a.whichever(passed.typ, passed.overflows&overflowsTyped != 0, passed.missable) {
+	for possible := range a.whichever(passed.typ, passed.overflows&besideTyped, passed.missable) {
 		if a.firstRefused(demands, param, possible) == nil {
 			return nil
 		}
@@ -171,7 +171,7 @@ func (a *Analyzer) surelyRefused(demands []demanded, param string, passed valued
 	if passed.certain() || passed.native.IsNil() {
 		return first
 	}
-	for possible := range a.whichever(passed.native, passed.overflows&overflowsNatively != 0, passed.missable) {
+	for possible := range a.whichever(passed.native, passed.overflows&besideNative, passed.missable) {
 		if a.firstRefused(demands, param, possible) == nil {
 			return nil
 		}

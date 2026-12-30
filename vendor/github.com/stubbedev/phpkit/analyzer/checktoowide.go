@@ -106,7 +106,7 @@ func (a *Analyzer) tooWideReturn(returned []types.Type) {
 	if !declared.IsUnion() && declared.Kind() != types.KindBool {
 		return
 	}
-	actual := a.keptAs(a.fn.member.Native(), a.orMissed(a.orOverflown(a.inferredReturn(returned), a.flow.overflown&overflowsTyped != 0), a.flow.missable))
+	actual := a.keptAs(a.fn.member.Native(), a.orMissed(a.orOverflown(a.inferredReturn(returned), a.flow.overflown&besideTyped), a.flow.missable))
 	if a.repeatsConstant(declared, actual) {
 		return
 	}

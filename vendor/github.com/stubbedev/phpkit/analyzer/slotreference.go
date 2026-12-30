@@ -63,6 +63,11 @@ func (x slot) holds(within slot) bool {
 	return len(x.keys) <= len(within.keys) && sameKeys(x.keys, within.keys[:len(x.keys)])
 }
 
+// nests tells whether one of two slots is in the other, so that they are never the same.
+func (x slot) nests(y slot) bool {
+	return len(x.keys) != len(y.keys) && x.base() == y.base()
+}
+
 // sameKeys tells whether keys may lead to the same slot.
 func sameKeys(x, y []types.Type) bool {
 	for i := range x {
@@ -149,9 +154,14 @@ func (s *scope) slotsOf(name string) []slotReference {
 	return slots
 }
 
+// sharesSlot tells whether something else may hold what is written to a variable.
+func (s *scope) sharesSlot(name string) bool {
+	return s.references.live() > 0 && len(s.slotsOf(name)) > 0
+}
+
 func (s *scope) detach(name string) {
 	if number := s.vars.names.find(name); s.references.variable(number) != nil {
-		var moved []slotReference
+		moved := s.leftToAlias(number)
 		places := s.referringTo(number)
 		for _, i := range places {
 			r := s.references.at(int(i))
@@ -181,6 +191,29 @@ func (s *scope) detach(name string) {
 		s.vars.edit(i).alias = 0
 	}
 	s.letGo(name)
+}
+
+// leftToAlias gives the references of a variable to one that shares its value, which still
+// refers to the same slots once the variable is bound to something else.
+func (s *scope) leftToAlias(number int) []slotReference {
+	if !s.vars.holds(number) || s.vars.at(number).alias == 0 {
+		return nil
+	}
+	for i, v := range s.vars.all() {
+		if i == number || v.path || v.alias != s.vars.at(number).alias {
+			continue
+		}
+		var left []slotReference
+		for _, r := range s.references.named(number) {
+			if r.variable != v.name {
+				given := *r
+				given.name, given.from = v.name, 0
+				left = append(left, given)
+			}
+		}
+		return left
+	}
+	return nil
 }
 
 // keepShared keeps what several slots may still share by a reference that a variable is
@@ -609,7 +642,7 @@ func (a *Analyzer) unmake(at int, s *scope) (before valued, ok bool) {
 }
 
 // unmakeWritten takes out the slot a reference made when that is what is written
-// next.
+// next, and what is known of it: what holds it may not have it without the reference.
 func (a *Analyzer) unmakeWritten(target ast.Expr, s *scope) {
 	if s.made.by == 0 || target.Kind() != ast.KindArrayDimFetch {
 		return
@@ -621,7 +654,9 @@ func (a *Analyzer) unmakeWritten(target ast.Expr, s *scope) {
 	at := int(s.made.by) - 1
 	r := s.references.at(at)
 	if path, ok := a.pathOf(target); ok && path == r.path && len(r.beyond) == 0 && s.surelyHolds(path) {
-		a.unmake(at, s)
+		if _, unmade := a.unmake(at, s); unmade {
+			s.dropPath(path)
+		}
 	}
 }
 
@@ -990,7 +1025,7 @@ func (a *Analyzer) syncReferences(s *scope) bool {
 		case stored != r.stored:
 			a.sweptThrough(&r, stored.typ)
 			a.sharedWritten(&r, s)
-			s.assignCell(r.name, a.readThrough(&r, stored, held.valued))
+			a.writeBack(i, &r, a.readThrough(&r, stored, held.valued), stored, s)
 			a.keepApart(&r, held.valued, s)
 			s.doubtBeneath(r.name)
 			changed = true
@@ -1006,6 +1041,41 @@ func (a *Analyzer) syncReferences(s *scope) bool {
 		}
 	}
 	return changed
+}
+
+// writeBack lets a variable hold what the slot of a reference to it was found to hold. Where it
+// may have held that before, nothing of it changes, and the other slots that it may refer to
+// take what was stored.
+func (a *Analyzer) writeBack(at int, r *slotReference, now, stored valued, s *scope) {
+	held, _ := s.get(r.name)
+	s.assignCell(r.name, now)
+	if held.valued != now || !r.maybe {
+		return
+	}
+	var few [aliasBuffer]int
+	places := few[:0]
+	for i, o := range s.references.named(s.vars.names.find(r.name)) {
+		if i != at && o.maybe && !o.dropped && !o.stored.unknown() && o.stored != stored && !r.excludes(o) && !r.nests(o.slot) {
+			places = append(places, i)
+		}
+	}
+	for _, i := range places {
+		a.mayTake(i, stored, s)
+	}
+}
+
+// mayTake lets a slot that a variable may refer to hold what was stored in another one, unless it
+// is known to or nothing is known of it.
+func (a *Analyzer) mayTake(at int, stored valued, s *scope) {
+	r := *s.references.at(at)
+	if holds := a.slotValue(r.slot, s); holds.unknown() || holds.with(stored, a.either) == holds {
+		return
+	}
+	a.fill(r, stored, s)
+	a.sharedWritten(&r, s)
+	r.stored = a.slotValue(r.slot, s)
+	a.noteReference(at, r, s)
+	s.ownReferences().narrowed(at)
 }
 
 // readThrough gives what a variable holds after something is written to the slot it

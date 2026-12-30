@@ -171,8 +171,11 @@ func (x *Index) Table(path string) (*symbols.Table, bool) {
 	if f, ok := x.indexed(path); ok {
 		return f.table, true
 	}
-	c, ok := x.suppliedAt(path)
-	return c.table, ok
+	r, ok := x.suppliedAt(path)
+	if !ok {
+		return nil, false
+	}
+	return r.table, true
 }
 
 // Len gives how many files the index has.

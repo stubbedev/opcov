@@ -95,7 +95,7 @@ func (a *Analyzer) returnedGiven(loose *looseReturn, c callee, args []argument, 
 		v := a.passedFor(p, args, matched)
 		if t := a.keptGiven(a.namingClass(p, v.typ, matched)); !t.IsNil() && loose.tells(p.name, t) {
 			params = append(params, givenParam{name: p.name, typ: t})
-			passed.overflows |= v.overflows & overflowsTyped
+			passed.overflows |= v.overflows & besideTyped
 			passed.doubted, passed.missable = passed.doubted || v.doubted, passed.missable || v.missable
 		}
 	}
@@ -110,7 +110,7 @@ func (a *Analyzer) returnedGiven(loose *looseReturn, c callee, args []argument, 
 	if found == nil || found.typ.IsNil() {
 		return types.Type{}
 	}
-	passed.overflows |= found.overflows & overflowsTyped
+	passed.overflows |= found.overflows & besideTyped
 	passed.doubted, passed.missable = passed.doubted || found.doubted, passed.missable || found.missable
 	a.inferredSource(passed)
 	return a.provenUnions(a.arena.Import(found.typ))

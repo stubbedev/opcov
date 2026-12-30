@@ -44,9 +44,12 @@ func (a *Analyzer) leavesKeysOpen(atom types.Type) bool {
 	return (atom.Kind() == types.KindIterable || traversableByGenerator(atom)) && a.keyedOtherwise(atom)
 }
 
+func isGenerator(atom types.Type) bool {
+	return atom.Kind() == types.KindNamed && strings.EqualFold(atom.Class(), token.TextGenerator)
+}
+
 func traversableByGenerator(atom types.Type) bool {
-	return atom.Kind() == types.KindNamed && (strings.EqualFold(atom.Class(), token.TextGenerator) ||
-		strings.EqualFold(atom.Class(), token.TextIterator) || strings.EqualFold(atom.Class(), token.TextTraversable))
+	return isGenerator(atom) || atom.Kind() == types.KindNamed && (strings.EqualFold(atom.Class(), token.TextIterator) || strings.EqualFold(atom.Class(), token.TextTraversable))
 }
 
 func (a *Analyzer) keyedBy(atom, key types.Type) types.Type {

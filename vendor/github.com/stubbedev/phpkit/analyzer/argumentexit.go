@@ -276,8 +276,8 @@ func (a *Analyzer) leftInArgument(d declared, p codex.Param, args []argument, i 
 		return documented(a.withoutState(held.typ)).overflowing(held.overflows).doubting(held.doubted).missing(held.missable), true
 	}
 	left := a.arena.Import(found.typ)
-	if found.overflows&overflowsTyped != 0 && holdsInt(left) {
-		left = a.arena.Benevolent(a.orOverflown(left, true))
+	if beside := a.orOverflown(left, found.overflows&besideTyped); beside != left {
+		left = a.arena.Benevolent(beside)
 	}
 	return documented(left).doubting(found.doubted).missing(found.missable), true
 }

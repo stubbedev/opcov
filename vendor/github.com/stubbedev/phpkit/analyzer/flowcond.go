@@ -3,7 +3,6 @@ package analyzer
 import (
 	"iter"
 	"math"
-	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -22,42 +21,6 @@ const undecided = types.AlwaysFalsy + 1
 var undecidable = decision{types.MaybeTruthy, types.MaybeTruthy}
 
 var openDecision = decision{undecided, undecided}
-
-// concludeWithKeys decides a comparison or a call with each key that a foreach reads as
-// a string taken for an int too.
-func (a *Analyzer) concludeWithKeys(e ast.Expr, t types.Type, mark int, s *scope) (types.Type, decision) {
-	if e.Kind() != ast.KindBinary && e.Kind() != ast.KindCall {
-		return a.conclude(e, t, mark, s)
-	}
-	operands := a.flow.evaluated[mark:]
-	var read []evaluation
-	for i, operand := range operands {
-		e, ok := ast.As[ast.Expr](a.tree.Node(operand.id))
-		if !ok {
-			continue
-		}
-		if key := a.keyRead(e, operand.valued, s); key != operand.valued {
-			if read == nil {
-				read = slices.Clone(operands)
-			}
-			operands[i].valued = key
-		}
-	}
-	t, truth := a.conclude(e, t, mark, s)
-	copy(a.flow.evaluated[mark:], read)
-	if read != nil && (truth.truth == types.MaybeTruthy || truth.truth == undecided) && a.allOf(t, isBoolean) {
-		t = a.arena.Bool()
-	}
-	return t, truth
-}
-
-// keyRead adds int to a string that is read as a key.
-func (a *Analyzer) keyRead(e ast.Expr, held valued, s *scope) valued {
-	if !a.mayBeIntKey(e, held.typ, s) {
-		return held
-	}
-	return held.each(func(t types.Type) types.Type { return a.arena.Union(a.arena.Int(), t) })
-}
 
 func (a *Analyzer) conclude(e ast.Expr, t types.Type, mark int, s *scope) (types.Type, decision) {
 	var truth decision
@@ -926,9 +889,7 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 			a.asserting.put(e.ID(), call)
 		}
 		tested := a.evaluated(target.arg, mark)
-		if !letsOverflowIn(target.native) {
-			tested.overflows = inRange
-		}
+		tested.overflows = tested.overflows.accepted(target.native)
 		relation := a.related(tested, certain(target.typ), a.flow.natively, a.relation)
 		if relation == types.MaybeTruthy && a.excludesAll(s, assigned(target.arg), a.orMissed(a.withOverflow(tested), tested.missable), target.typ, a.relation) {
 			relation = types.AlwaysFalsy

@@ -160,13 +160,13 @@ func (a *Analyzer) useOf(class codex.Class, look codex.Lookup, ask useAsk) int {
 	w.places[key], w.found, w.walking = at, append(w.found, methodUse{lowest: depth}), append(w.walking, at)
 	own, body := methodUse{lowest: depth}, m.Body(a)
 	own.givesThis = body.GivesThis()
-	var calls iter.Seq[string]
+	var calls calledNames
 	shared := false
 	switch ask.kind {
 	case propertiesWritten:
 		if !ownCode(class, look) {
 			own.escapes = true
-			if calls, shared = a.sharedUse(class, look, ask, &own); !shared {
+			if calls.more, shared = a.sharedUse(class, look, ask, &own); !shared {
 				calls = a.callsAndAccesses(class, look, ask.in)
 			}
 			break
@@ -180,21 +180,21 @@ func (a *Analyzer) useOf(class codex.Class, look codex.Lookup, ask useAsk) int {
 		own.ownUse = a.bodyReads(class, look)
 	case onlyReading:
 		if !ownCode(class, look) {
-			if calls, shared = a.sharedUse(class, look, ask, &own); shared {
+			if calls.more, shared = a.sharedUse(class, look, ask, &own); shared {
 				break
 			}
 		}
 		calls = ownCalls(body)
 		own.unknown, own.bodies = body.Flags()&codex.OnlyReads == 0, body.Flags()
 	case propertiesAssigned:
-		calls = body.CallsAnywhere()
+		calls = calledNames{body: body, of: calledAnywhere}
 		own.lends = body.LendsProperties()
 		a.bodyWrites(&own.ownUse, class, look, a.calleeWritesOf)
 		own.properties = a.withProperties(own.properties, body.LambdaWrites())
 		own.unknown = own.unknown || body.Flags()&codex.WritesUnnamed != 0
 	case propertiesSeenWritten:
 		if !ownCode(class, look) {
-			calls, shared = a.sharedUse(class, look, ask, &own)
+			calls.more, shared = a.sharedUse(class, look, ask, &own)
 		}
 		if shared {
 			break
@@ -208,9 +208,7 @@ func (a *Analyzer) useOf(class codex.Class, look codex.Lookup, ask useAsk) int {
 		own = a.declaredUse(class, look, ask, own)
 	}
 	w.found[at] = own
-	if calls != nil {
-		own = a.callsFollowed(useWalk{class: class, look: look, ask: ask, at: at, shared: shared}, calls, own)
-	}
+	own = a.callsFollowed(useWalk{class: class, look: look, ask: ask, at: at, shared: shared}, calls, own)
 	if own.lowest < depth {
 		return at
 	}
@@ -232,11 +230,9 @@ func (a *Analyzer) declaredUse(class codex.Class, look codex.Lookup, ask useAsk,
 	}
 	if !ownCode(class, look) {
 		if replacing, shared := a.sharedUse(class, look, ask, &own); shared {
-			if replacing != nil {
-				for name := range replacing {
-					if called, ok := a.calledBy(class, look, name, shared); ok {
-						a.declaredFollowed(class, called, ask, &own)
-					}
+			for _, name := range replacing {
+				if called, ok := a.calledBy(class, look, name, shared); ok {
+					a.declaredFollowed(class, called, ask, &own)
 				}
 			}
 			return own
@@ -270,7 +266,7 @@ func (a *Analyzer) declaredFollowed(class codex.Class, called codex.Lookup, ask 
 		own.lowest = min(own.lowest, next.lowest)
 	}
 	own.unknown = own.unknown || next.unknown
-	own.replacements = addNames(own.replacements, slices.Values(next.replacements))
+	own.replacements = addNames(own.replacements, next.replacements)
 	own.properties, own.replaced = own.properties.with(next.properties), own.replaced.with(next.replaced)
 }
 
@@ -297,7 +293,7 @@ func (a *Analyzer) parentWrites(class codex.Class, look codex.Lookup, ask useAsk
 		if !next.walked() {
 			own.lowest = min(own.lowest, next.lowest)
 		}
-		own.replacements = addNames(own.replacements, slices.Values(next.replacements))
+		own.replacements = addNames(own.replacements, next.replacements)
 		own.join(next.ownUse)
 	}
 }
@@ -399,45 +395,77 @@ type useWalk struct {
 	shared bool
 }
 
+// calledNames names methods of its own object that a body calls: those that codex tells of the
+// body, and more.
+type calledNames struct {
+	body codex.Body
+	of   calledPart
+	more []string
+}
+
+// calledPart is the part of a body of which the calls are meant.
+type calledPart uint8
+
+const (
+	calledNowhere calledPart = iota
+	calledItself
+	calledAnywhere
+)
+
 // callsFollowed adds what the methods do that a body calls on its object.
-func (a *Analyzer) callsFollowed(u useWalk, calls iter.Seq[string], own methodUse) methodUse {
-	w, class, look, ask, at := &a.methodUses, u.class, u.look, u.ask, u.at
-	for name := range calls {
-		if own.unknown {
-			break
+func (a *Analyzer) callsFollowed(u useWalk, calls calledNames, own methodUse) methodUse {
+	if calls.of != calledNowhere {
+		for name := range calls.body.Calls() {
+			own = a.callFollowed(u, name, own)
 		}
-		if ask.view != noView {
-			if replaced, ok := a.replacedCall(class, look, name, ask.view); ok {
-				own.replacements = addName(own.replacements, replaced)
-				w.found[at] = own
-				continue
-			}
-		}
-		called, ok := a.calledBy(class, look, name, u.shared)
-		if ask.kind == propertiesAssigned && ok && !walkable(class, called) {
-			continue
-		}
-		if ask.kind == propertiesSeenWritten && !ok {
-			continue
-		}
-		followsInherited := ask.kind == propertiesWritten || ask.kind == propertiesSeenWritten
-		if !ok || ask.kind != onlyReading && !walkable(class, called) && (!followsInherited || !a.inheritedCode(called)) {
-			own.escapes, own.unknown = true, !followsInherited
-			continue
-		}
-		own.escapes = own.escapes || ask.kind != propertiesSeenWritten && !runsExactly(declared{member: called.Member(), class: class})
-		next := &w.found[a.useOf(class, called, ask)]
-		if !next.walked() {
-			own.lowest = min(own.lowest, next.lowest)
-		}
-		own.lends = own.lends || next.lends
-		own.bodies |= next.bodies
-		own.replacements = addNames(own.replacements, slices.Values(next.replacements))
-		own.join(next.ownUse)
-		a.resultUsed(class, look, name, next.givesThis, ask, &own)
-		w.found[at] = own
 	}
-	w.found[at] = own
+	if calls.of == calledAnywhere {
+		for name := range calls.body.LambdaCalls() {
+			own = a.callFollowed(u, name, own)
+		}
+	}
+	for _, name := range calls.more {
+		own = a.callFollowed(u, name, own)
+	}
+	return own
+}
+
+func (a *Analyzer) callFollowed(u useWalk, name string, own methodUse) methodUse {
+	if own.unknown {
+		return own
+	}
+	own = a.joinedCall(u, name, own)
+	a.methodUses.found[u.at] = own
+	return own
+}
+
+func (a *Analyzer) joinedCall(u useWalk, name string, own methodUse) methodUse {
+	class, look, ask := u.class, u.look, u.ask
+	if ask.view != noView {
+		if replaced, ok := a.replacedCall(class, look, name, ask.view); ok {
+			own.replacements = addName(own.replacements, replaced)
+			return own
+		}
+	}
+	called, ok := a.calledBy(class, look, name, u.shared)
+	if ask.kind == propertiesAssigned && ok && !walkable(class, called) || ask.kind == propertiesSeenWritten && !ok {
+		return own
+	}
+	followsInherited := ask.kind == propertiesWritten || ask.kind == propertiesSeenWritten
+	if !ok || ask.kind != onlyReading && !walkable(class, called) && (!followsInherited || !a.inheritedCode(called)) {
+		own.escapes, own.unknown = true, !followsInherited
+		return own
+	}
+	own.escapes = own.escapes || ask.kind != propertiesSeenWritten && !runsExactly(declared{member: called.Member(), class: class})
+	next := &a.methodUses.found[a.useOf(class, called, ask)]
+	if !next.walked() {
+		own.lowest = min(own.lowest, next.lowest)
+	}
+	own.lends = own.lends || next.lends
+	own.bodies |= next.bodies
+	own.replacements = addNames(own.replacements, next.replacements)
+	own.join(next.ownUse)
+	a.resultUsed(class, look, name, next.givesThis, ask, &own)
 	return own
 }
 
@@ -453,45 +481,25 @@ func (a *Analyzer) calledBy(class codex.Class, look codex.Lookup, name string, s
 	return class.Method(token.TextCall)
 }
 
-// ownCalls gives the methods that a body calls on its object, or nothing to walk.
-func ownCalls(body codex.Body) iter.Seq[string] {
-	if !body.CallsOwn() {
-		return nil
-	}
-	return body.Calls()
-}
+// ownCalls gives the methods that a body calls on its object.
+func ownCalls(body codex.Body) calledNames { return calledNames{body: body, of: calledItself} }
 
 // callsAndAccesses names the methods of its own object that a method calls, also by the
 // name of its class, and __set() and __get() where it writes or may read a property that
 // the class does not declare.
-func (a *Analyzer) callsAndAccesses(class codex.Class, look codex.Lookup, in *codex.File) iter.Seq[string] {
-	body := look.Member().Body(a)
+func (a *Analyzer) callsAndAccesses(class codex.Class, look codex.Lookup, in *codex.File) calledNames {
+	calls := ownCalls(look.Member().Body(a))
 	sets, gets := a.writesThrough(class, token.TextSet), a.writesThrough(class, token.TextGet)
-	var named []string
-	if body.Flags()&codex.CallsNamedClass != 0 && a.mayNameOwnClass(class, look) && (in == nil || in == look.Member().File()) {
-		named = a.calleeWritesAnalysed(class, look).named
+	if calls.body.Flags()&codex.CallsNamedClass != 0 && a.mayNameOwnClass(class, look) && (in == nil || in == look.Member().File()) {
+		calls.more = slices.Clip(a.calleeWritesAnalysed(class, look).named)
 	}
-	if !sets && !gets && len(named) == 0 {
-		return ownCalls(body)
+	if sets && writesUndeclared(class, calls.body) {
+		calls.more = append(calls.more, token.TextSet)
 	}
-	return func(yield func(string) bool) {
-		for name := range body.Calls() {
-			if !yield(name) {
-				return
-			}
-		}
-		for _, name := range named {
-			if !yield(name) {
-				return
-			}
-		}
-		if sets && writesUndeclared(class, body) && !yield(token.TextSet) {
-			return
-		}
-		if gets && a.bodyReads(class, look).unknown {
-			yield(token.TextGet)
-		}
+	if gets && a.bodyReads(class, look).unknown {
+		calls.more = append(calls.more, token.TextGet)
 	}
+	return calls
 }
 
 // mayNameOwnClass tells whether a method can name the class of its object other than as

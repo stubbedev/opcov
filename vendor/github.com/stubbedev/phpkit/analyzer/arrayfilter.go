@@ -115,10 +115,10 @@ func (c Call) conditionFilter(params ast.Nodes[ast.Param], cond ast.Expr, by fil
 		s := a.clone(c.scope)
 		s.exited = false
 		if byValue {
-			s.set(valueName, documented(e.value))
+			s.set(valueName, c.filteredItem(e))
 		}
 		if byKey {
-			s.set(keyName, documented(e.key))
+			s.set(keyName, e.keyRead())
 		}
 		outer, anything, open := a.rec, a.flow.anything, a.flow.open
 		a.rec = nil
@@ -146,6 +146,18 @@ func (c Call) conditionFilter(params ast.Nodes[ast.Param], cond ast.Expr, by fil
 		}
 		return arrayEntryType{held(keyName, byKey, e.key), held(valueName, byValue, e.value)}, always
 	}
+}
+
+func (c Call) filteredItem(e arrayEntryType) valued {
+	return documented(e.value).overflowing(c.args[iteratedArg].overflows &^ keyedByTaken)
+}
+
+func (e arrayEntryType) keyRead() valued {
+	key := documented(e.key)
+	if onlyKeyText(e.key) {
+		return key.overflowing(readAsKey)
+	}
+	return key
 }
 
 func (a *Analyzer) predicate(callback types.Type) (declared, bool) {
@@ -187,13 +199,13 @@ func (c Call) assertionFilter(d declared, by filteredBy) entryFilter {
 				if p.name != assertion.Target() || i != value && i != key {
 					continue
 				}
-				held := &e.value
+				held, passed := &e.value, c.filteredItem(e)
 				if i == key {
-					held = &e.key
+					held, passed = &e.key, e.keyRead()
 				}
 				asserted := a.expand(a.bind(assertion.Type(), nil, callee{}))
-				always = always || a.refinedType(*held, assertedRefinement(asserted, !negated)).Kind() == types.KindNever
-				*held = a.refinedType(*held, assertedRefinement(asserted, negated))
+				always = always || a.refined(passed, assertedRefinement(asserted, !negated)).typ.Kind() == types.KindNever
+				*held = a.refined(passed, assertedRefinement(asserted, negated)).typ
 			}
 		}
 		return e, always

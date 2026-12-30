@@ -157,6 +157,16 @@ func (l *numberLists) appended(to []int32, at int) []int32 {
 
 // nameTable numbers the names the scopes of one body hold, so that every scope
 // keeps what it holds of a name at one place.
+// mention tells how the facts of a body mention a name: as what they are about, as that or as
+// what they tell of, or within a path.
+type mention uint8
+
+const (
+	asSubject mention = 1 << iota
+	asName
+	inPath
+)
+
 type nameTable struct {
 	numbering
 	key      []byte
@@ -173,8 +183,10 @@ type nameTable struct {
 	// those of the states of a value that a member holds.
 	kept   []int
 	states []int
-	// telling holds, by their numbers, the names that facts are about.
-	telling []bool
+	// telling holds, by their numbers, how facts mention the names.
+	telling []mention
+	// tellsStatics is set once a fact mentions a static property.
+	tellsStatics bool
 	// readers hold the names that read each of the properties, members the places that
 	// end with one, ending the paths that do, which are none of marked names, and untold the
 	// names with members that no place tells of.
@@ -209,7 +221,7 @@ func (t *nameTable) reset() {
 	t.statics, t.telling, t.kept, t.states = t.statics[:0], t.telling[:0], t.kept[:0], t.states[:0]
 	t.members.reset()
 	t.untold = t.untold[:0]
-	t.indexed, t.placed, t.untraced, t.exposed = 0, 0, false, false
+	t.indexed, t.placed, t.untraced, t.exposed, t.tellsStatics = 0, 0, false, false, false
 }
 
 // labelledKey gives the name of a path under a label, which holds until the next one is built.
@@ -328,17 +340,62 @@ func (t *nameTable) link(source string, linked int) {
 	t.linked.add(at, linked)
 }
 
-// tell notes that there is a fact about a name.
-func (t *nameTable) tell(subject string) {
-	at := t.number(subject)
-	for len(t.telling) <= at {
-		t.telling = append(t.telling, false)
-	}
-	t.telling[at] = true
+// tell notes what a fact mentions.
+func (t *nameTable) tell(f *fact) {
+	t.mention(f.subject, asSubject|asName)
+	t.mention(f.variable, asName)
+	t.mentionRead(f.subject)
+	t.mentionRead(f.variable)
 }
 
+func (t *nameTable) mention(name string, as mention) {
+	at := t.number(name)
+	for len(t.telling) <= at {
+		t.telling = append(t.telling, 0)
+	}
+	t.telling[at] |= as
+}
+
+// mentionRead notes the variables that a path starts with or reads on the way.
+func (t *nameTable) mentionRead(path string) {
+	root := leadingName(path)
+	if len(root) == len(path) {
+		return
+	}
+	t.tellsStatics = t.tellsStatics || strings.Contains(path, token.TextDoubleColon)
+	t.mention(root, inPath)
+	for rest := path; ; {
+		_, after, found := strings.Cut(rest, token.TextVariablePrefix)
+		if !found {
+			return
+		}
+		t.mention(leadingName(after), inPath)
+		rest = after
+	}
+}
+
+// leadingName gives the name that a path starts with.
+func leadingName(path string) string { return path[:labelEnd(path, 0)] }
+
 // tells tells whether there ever was a fact about the name with a number.
-func (t *nameTable) tells(at int) bool { return at < len(t.telling) && t.telling[at] }
+func (t *nameTable) tells(at int) bool { return t.mentioned(at, asSubject) }
+
+func (t *nameTable) mentioned(at int, as mention) bool {
+	return at < len(t.telling) && t.telling[at]&as != 0
+}
+
+// tellsOf tells whether there ever was a fact that mentions a name so.
+func (t *nameTable) tellsOf(name string, as mention) bool {
+	at := t.find(name)
+	return at != missing && t.mentioned(at, as)
+}
+
+// tellsReading tells whether there ever was a fact about a path that may lie under a key or
+// read what the key names.
+func (t *nameTable) tellsReading(key string) bool {
+	root := leadingName(key)
+	return root == token.TextNone || strings.Contains(key, token.TextDoubleColon) || t.tellsOf(root, inPath)
+}
 
 // spellings visits the numbers of the paths to one item of a container.
 func (t *nameTable) spellings(container, offset string, visit func(at int)) {

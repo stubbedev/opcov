@@ -104,9 +104,31 @@ func (c *Checker) prepare() {
 
 // Contains tells whether every value of input is one of container.
 func (c *Checker) Contains(container, input Type) bool {
+	if !container.IsNil() && !input.IsNil() {
+		if holds, told := scalarHolds(container, input); told {
+			return holds
+		}
+	}
 	c.enter()
 	defer c.leave()
 	return c.contains(container, input)
+}
+
+// scalarHolds tells at once whether a literal or a range of integers holds a type that is or
+// starts with a scalar, where that is seen from the two alone.
+func scalarHolds(container, input Type) (holds, told bool) {
+	switch {
+	case container.Kind() == KindInt && input.is(intKinds):
+		return rangeContains(container.Range(), input.Range()), true
+	case !container.is(literalKinds) || input.Benevolent():
+		return false, false
+	}
+	first := input.Atom(0)
+	if !first.is(scalarKinds) || first.Kind() == KindClassStringLit {
+		return false, false
+	}
+	holds = Equal(container, first)
+	return holds, !holds || !input.IsUnion()
 }
 
 // ContainsCovariant is Contains with the arguments of all templates taken as covariant.
@@ -808,8 +830,23 @@ func (c *Checker) inArray(y, x Type) bool {
 	if x.Kind() == KindShape && x.Unsealed() == c.accepting {
 		return c.itemsIn(y, x)
 	}
+	if x.Kind() == KindShape && isMixed(y.Value()) {
+		return c.keysOf(y, x)
+	}
 	key, value := c.arrayParams(x)
 	return c.arrayKeyIn(y.Key(), key) && c.contains(y.Value(), value)
+}
+
+// keysOf tells whether an array may have the keys of a shape. That is all there is to ask of one
+// that holds anything, for which its values need not be joined.
+func (c *Checker) keysOf(array, shape Type) bool {
+	for at := range shape.Len() {
+		if !c.arrayKeyIn(array.Key(), shape.At(at).Key()) {
+			return false
+		}
+	}
+	rest, _ := c.scratch.RestParams(shape)
+	return rest.IsNil() || c.arrayKeyIn(array.Key(), rest)
 }
 
 func (c *Checker) itemsIn(array, shape Type) bool {

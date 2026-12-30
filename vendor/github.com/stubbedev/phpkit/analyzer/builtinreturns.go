@@ -705,6 +705,9 @@ func reindexed(c Call, arg int) (types.Type, bool) {
 		return types.Type{}, false
 	}
 	return c.Arena.Map(arrays, func(atom types.Type) (types.Type, bool) {
+		if types.IsEmptyShape(atom) {
+			return atom, true
+		}
 		_, value := c.from.keyValue(atom)
 		size := types.MaybeEmpty
 		if atom.NonEmpty() {
@@ -1759,20 +1762,22 @@ func buffered(c Call) (types.Type, bool) {
 	return c.Arena.Benevolent(c.Returns), true
 }
 
+// classRelations is class_parents(), class_implements() and class_uses(), which give the names of
+// classes by those names.
 func classRelations(c Call) (types.Type, bool) {
-	returns, typed := c.Returns, false
-	if c.from.infersAsPsalm() {
-		classes := c.from.without(returns, types.KindFalse).Value()
-		returns, typed = c.Arena.Union(c.Arena.Array(classes, classes, types.MaybeEmpty), c.Arena.False()), true
+	classes := c.from.without(c.Returns, types.KindFalse).Value()
+	returns := c.Arena.Union(c.Arena.Array(classes, classes, types.MaybeEmpty), c.Arena.False())
+	if c.Returns.Benevolent() {
+		returns = c.Arena.Benevolent(returns)
 	}
 	of, ok := c.arg(0)
 	switch {
 	case !ok:
-		return returns, typed
+		return returns, true
 	case c.from.allOf(of, isObject):
 		return c.from.without(returns, types.KindFalse), true
 	case !c.from.allOf(of, func(t types.Type) bool { return isObject(t) || isClassString(t) }):
-		return returns, typed
+		return returns, true
 	case len(c.Args) > classAutoloadArg && c.Args[classAutoloadArg].Kind() != types.KindTrue:
 		return returns, true
 	case c.from.infersAsPsalm():

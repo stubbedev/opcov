@@ -92,8 +92,13 @@ func (c *Checker) remembers(x, y Type) bool {
 func heavy(x, y Type) bool { return min(x.n().weight, y.n().weight) > heavyWeight }
 
 // PairsRelated tells how many pairs of types the checker has compared or
-// intersected.
-func (c *Checker) PairsRelated() int { return c.related.steps }
+// intersected, with those that joining types on the way related.
+func (c *Checker) PairsRelated() int {
+	if c.scratch == nil {
+		return c.related.steps
+	}
+	return c.related.steps + c.scratch.PairsRelated()
+}
 
 // PairsRelated tells how many pairs of types joining them in the arena related.
 func (a *Arena) PairsRelated() int {

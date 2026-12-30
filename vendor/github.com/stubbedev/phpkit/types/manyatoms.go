@@ -186,7 +186,7 @@ func (v *joinedValues) takes(a *Arena, j joining, x Type) bool {
 	if classesOnly(x) {
 		v.classes.trace(a.normalizer().h, x)
 		related := v.classes.meets()
-		v.classes.hold()
+		v.classes.holdOwn(a.normalizer().h, x)
 		if related || v.parted || v.present&meets[KindNamed]&^kinds(KindIntersection, KindNamed) != 0 {
 			return false
 		}

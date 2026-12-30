@@ -223,7 +223,7 @@ func (a *Analyzer) valuesHanded(d declared, args []argument, s *scope) {
 			continue
 		}
 		can, depth := a.handleable(arg.typ)
-		if can == 0 {
+		if can &^= a.refusedByBody(d, args, i, depth); can&handlesAnyhow == 0 {
 			continue
 		}
 		var keyBuf [aliasBuffer]string
@@ -237,6 +237,24 @@ func (a *Analyzer) valuesHanded(d declared, args []argument, s *scope) {
 		}
 	}
 	a.itemsMoved(d, args, s)
+}
+
+// refusedByBody gives what no body does with an argument that a parameter with such a native type
+// takes by value: the call throws for a generator, a resource and an array with one, unless the
+// type has room for them.
+func (a *Analyzer) refusedByBody(d declared, args []argument, i, depth int) handling {
+	if !d.ok || depth > 0 || a.cb.Builtin(d.member.File()) || d.member.Flags()&symbols.Abstract != 0 || !a.readable(d.member.File()) {
+		return 0
+	}
+	p, ok := memberParam(d.member, i, args[i].name)
+	if !ok || p.Flags()&symbols.ByRef != 0 || p.Native().IsNil() {
+		return 0
+	}
+	native := a.arena.Import(p.Native())
+	if takes, _ := a.handleable(native); takes != 0 || a.anyOf(native, isArray) {
+		return 0
+	}
+	return handlesAnyhow
 }
 
 func (a *Analyzer) valueHanded(key string, does handling, at ast.Span, d declared, s *scope) {
@@ -369,9 +387,20 @@ func (a *Analyzer) builtinHandling(d declared, args []argument, i int, p codex.P
 }
 
 func (a *Analyzer) givenHandling(d declared) *givenValues {
-	key := followedKeyOf(d)
+	key := a.bodyKeyOf(d)
 	if given, ok := a.given[key]; ok {
 		return given
+	}
+	if d.member.Flags()&symbols.Abstract != 0 || !a.readable(d.member.File()) {
+		return nil
+	}
+	if a.sharesBodies() {
+		if given, ok := a.followShared(key, d); ok {
+			if a.following == nil {
+				a.given[key] = given
+			}
+			return given
+		}
 	}
 	a.given[key] = &givenValues{}
 	given := a.followGiven(d)
@@ -379,10 +408,19 @@ func (a *Analyzer) givenHandling(d declared) *givenValues {
 	return given
 }
 
-func (a *Analyzer) followGiven(d declared) *givenValues {
-	if d.member.Flags()&symbols.Abstract != 0 || !a.readable(d.member.File()) {
-		return nil
+// bodyKeyOf names a body that does the same in each class that inherits it.
+func (a *Analyzer) bodyKeyOf(d declared) followedKey {
+	key := followedKeyOf(d)
+	if d.kind == FunctionCall {
+		return key
 	}
+	if declaring, ok := a.cb.Class(d.look.Declaring().Name()); ok && declaring.Decl().Kind() != symbols.Trait {
+		key.class = declaring.Name()
+	}
+	return key
+}
+
+func (a *Analyzer) followGiven(d declared) *givenValues {
 	defer a.enterFile(d.member.File())()
 	defer a.leaveFollowed(a.enterFollowed())
 	f, body, s, ok := a.followedEntry(d)
@@ -391,6 +429,7 @@ func (a *Analyzer) followGiven(d declared) *givenValues {
 	}
 	defer a.leaveBody(s)
 	defer a.performAgain()()
+	a.searches(body.Node())
 	f.given = &givenValues{}
 	for p := range d.member.Params() {
 		s.give(p.Name())

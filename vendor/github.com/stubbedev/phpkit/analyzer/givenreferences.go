@@ -237,7 +237,7 @@ func (a *Analyzer) syncLoosely(at int, r slotReference, stored valued, s *scope)
 		} else {
 			held.valued = held.with(stored, a.either)
 		}
-		s.assignCell(r.name, held.valued)
+		a.writeBack(at, &r, held.valued, stored, s)
 		s.doubtBeneath(r.name)
 	}
 	r.maybe, r.moved = true, false
@@ -250,7 +250,7 @@ func (a *Analyzer) syncLoosely(at int, r slotReference, stored valued, s *scope)
 // forgotten tells whether what one side of a loose reference holds was forgotten since a
 // write is followed, which doing so once more would not change.
 func (a *Analyzer) forgotten(at int, held valued) bool {
-	return isUnknown(held.typ) && (held.native.IsNil() || isUnknown(held.native)) && slices.Contains(a.synced, int32(at))
+	return held.unknown() && slices.Contains(a.synced, int32(at))
 }
 
 // replacedValue tells whether a value is another one than what was held, and not the same
