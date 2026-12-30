@@ -11,6 +11,15 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-30
+
+### Fixed
+
+- `opcov consumers` names the syntax error of a file with `static` in a union
+  or an intersection type of a parameter or a property, such as
+  `self|static $x`. PHP does not compile such a file, and opcov took its code
+  for consumers.
+
 ## [0.8.3] - 2026-12-30
 
 ### Fixed
@@ -1255,7 +1264,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.8.3...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.8.4...main
+[0.8.4]: https://github.com/stubbedev/opcov/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/stubbedev/opcov/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/stubbedev/opcov/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/stubbedev/opcov/compare/v0.8.0...v0.8.1
