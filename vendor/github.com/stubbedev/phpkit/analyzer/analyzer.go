@@ -1308,7 +1308,9 @@ func (a *Analyzer) docScope() docScope {
 
 func (d docScope) Class(name string, at uint32) string { return d.names.Class(name, at) }
 
-func (d docScope) Imported(name string, at uint32) (string, bool) { return d.names.Imported(name, at) }
+func (d docScope) Imported(name string, at uint32) (string, bool) {
+	return d.names.Imported(names.Class, name, at)
+}
 
 func (d docScope) Alias(name string) (types.Type, bool) {
 	if d.fn.member != (codex.Member{}) {

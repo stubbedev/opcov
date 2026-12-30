@@ -1,6 +1,6 @@
 package laravel
 
-import discovery "github.com/stubbedev/phpkit/laravel"
+import "github.com/stubbedev/phpkit/plugins/laravel/discovery"
 
 const (
 	classApplication     = `Illuminate\Foundation\Application`

@@ -102,13 +102,28 @@ func (p *parser) contextualMembers(t ast.IntersectionType, visit func(ast.Type))
 	}
 }
 
+// staticType reports static in the type of a parameter or a property, where only a return type has it.
 func (p *parser) staticType(t ast.Type) {
 	inner := t
-	if nullable, ok := ast.As[ast.NullableType](t); ok {
-		inner = nullable.Inner()
+	switch t.Kind() {
+	case ast.KindUnionType:
+		p.staticTypes(ast.Narrow[ast.UnionType](t).Types())
+		return
+	case ast.KindIntersectionType:
+		p.staticTypes(ast.Narrow[ast.IntersectionType](t).Types())
+		return
+	case ast.KindNullableType:
+		inner = ast.Narrow[ast.NullableType](t).Inner()
+	default:
 	}
 	if named, ok := ast.As[ast.NamedType](inner); ok && named.Name().Token() == token.Static {
 		p.errorAt(t.Span(), msgStaticType)
+	}
+}
+
+func (p *parser) staticTypes(all ast.Nodes[ast.Type]) {
+	for _, t := range all.All() {
+		p.staticType(t)
 	}
 }
 

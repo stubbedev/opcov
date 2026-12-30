@@ -26,7 +26,9 @@ type Workspace struct {
 	Excludes []string
 }
 
-// Sources lists the PHP files below the folder, without the excluded ones.
+// Sources lists the PHP files below the folder, without the excluded ones. Folders whose name
+// begins with a dot, as those of version control and tools, are left out unless an autoload
+// rule leads into them.
 func (w Workspace) Sources() ([]string, error) {
 	if !filepath.IsAbs(w.Dir) {
 		return nil, fmt.Errorf(errNotAbsolute, w.Dir)
@@ -42,7 +44,7 @@ func (w Workspace) Sources() ([]string, error) {
 	var files []string
 	walk := func(root string) error {
 		err := hostfs.Walk(w.FS, root, func(p string, dir bool) bool {
-			if skip[hostfs.Key(p)] {
+			if skip[hostfs.Key(p)] || dir && len(p) > len(root) && hidden(filepath.Base(p)) {
 				return false
 			}
 			if !dir && hostfs.HasSuffix(p, token.TextSourceExtension) {
@@ -65,7 +67,7 @@ func (w Workspace) Sources() ([]string, error) {
 		vendor := w.Autoload.VendorDir()
 		delete(skip, hostfs.Key(vendor))
 		for _, root := range w.Autoload.Roots() {
-			if within(w.Dir, root) && !within(vendor, root) {
+			if below, ok := hostfs.Within(w.Dir, root); ok && !within(vendor, root) && !belowHidden(below) {
 				continue
 			}
 			if err := walk(root); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -82,6 +84,17 @@ func physical(autoload *composer.Autoload, p string) string {
 		return filepath.Clean(p)
 	}
 	return autoload.Physical(p)
+}
+
+func hidden(name string) bool { return name[0] == token.CharDot }
+
+func belowHidden(p string) bool {
+	for folder := range strings.SplitSeq(p, string(filepath.Separator)) {
+		if hidden(folder) {
+			return true
+		}
+	}
+	return false
 }
 
 func within(dir, p string) bool {

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/stubbedev/phpkit/hostfs"
+	"github.com/stubbedev/phpkit/internal/onemany"
 )
 
 type manifest struct {
@@ -19,26 +20,10 @@ type manifest struct {
 }
 
 type manifestRules struct {
-	PSR4     map[string]paths `json:"psr-4"`
-	PSR0     map[string]paths `json:"psr-0"`
-	Classmap []string         `json:"classmap"`
-	Files    []string         `json:"files"`
-}
-
-type paths []string
-
-func (p *paths) UnmarshalJSON(data []byte) error {
-	var one string
-	if json.Unmarshal(data, &one) == nil {
-		*p = paths{one}
-		return nil
-	}
-	var many []string
-	if err := json.Unmarshal(data, &many); err != nil {
-		return err
-	}
-	*p = many
-	return nil
+	PSR4     map[string]onemany.Texts `json:"psr-4"`
+	PSR0     map[string]onemany.Texts `json:"psr-0"`
+	Classmap []string                 `json:"classmap"`
+	Files    []string                 `json:"files"`
 }
 
 func readManifest(fsys fs.FS, name string) (manifest, []byte, error) {
@@ -64,7 +49,7 @@ func (r manifestRules) in(root string) Rules {
 		}
 		return out
 	}
-	ruled := func(prefixes map[string]paths) []Rule {
+	ruled := func(prefixes map[string]onemany.Texts) []Rule {
 		out := make([]Rule, 0, len(prefixes))
 		for _, prefix := range slices.Sorted(maps.Keys(prefixes)) {
 			out = append(out, Rule{Prefix: prefix, Dirs: join(prefixes[prefix])})

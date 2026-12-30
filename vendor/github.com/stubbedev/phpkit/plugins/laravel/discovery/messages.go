@@ -1,4 +1,4 @@
-package laravel
+package discovery
 
 const (
 	msgNotLaravel = FrameworkPackage + " is not installed"

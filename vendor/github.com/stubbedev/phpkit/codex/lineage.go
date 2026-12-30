@@ -111,9 +111,11 @@ func (l lineage) over(classes map[ask]struct{}, as kinship) {
 	}
 }
 
-// relate lets go of the lineage when the classes of a file come to be built on others.
+// relate lets go of the lineage when the classes of a file come to be built on others, and
+// has what is kept of all files tell of the new one.
 func (c *declarations) relate(was, is *File) {
 	if c.lineage != nil && !slices.Equal(was.kin(nil), is.kin(nil)) {
 		c.lineage = nil
 	}
+	c.declared.replace(was, is)
 }

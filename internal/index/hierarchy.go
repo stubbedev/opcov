@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 
 	"github.com/stubbedev/phpkit/codex"
-	"github.com/stubbedev/phpkit/laravel"
-	application "github.com/stubbedev/phpkit/plugins/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
@@ -61,7 +61,7 @@ type Audience struct {
 
 type Hierarchy struct {
 	cb         *codex.Codebase
-	app        *application.App
+	app        *laravel.App
 	bodies     modelBodies
 	classes    []string
 	declaredIn map[string]string
@@ -74,7 +74,7 @@ type Hierarchy struct {
 	builtinLendingMethods func() map[string]bool
 }
 
-func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hierarchy {
+func newHierarchy(cb *codex.Codebase, files []scanned, app *laravel.App) *Hierarchy {
 	h := &Hierarchy{cb: cb, app: app, bodies: mergedModelBodies(files), declaredIn: map[string]string{}, owned: map[string]bool{}}
 	for _, f := range files {
 		h.owned[f.source.Abs] = f.reach == everything
@@ -403,9 +403,9 @@ func (h *Hierarchy) Sees(scope Scope, audience Audience) bool {
 	})
 }
 
-func (h *Hierarchy) migrations() laravel.Migrations {
+func (h *Hierarchy) migrations() discovery.Migrations {
 	if h.app == nil {
-		return laravel.Migrations{}
+		return discovery.Migrations{}
 	}
 	return h.app.Migrations()
 }
@@ -443,6 +443,6 @@ func (h *Hierarchy) Bound(abstract string) (string, bool) {
 }
 
 func (h *Hierarchy) Builder(model string) (string, bool) {
-	builder, ok := application.BuilderOf(h.cb, model)
+	builder, ok := laravel.BuilderOf(h.cb, model)
 	return builder, ok && h.Exists(builder)
 }

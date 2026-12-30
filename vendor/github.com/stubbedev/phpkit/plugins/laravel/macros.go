@@ -2,7 +2,7 @@ package laravel
 
 import (
 	"github.com/stubbedev/phpkit/analyzer"
-	discovery "github.com/stubbedev/phpkit/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 	"github.com/stubbedev/phpkit/types"
 )
 

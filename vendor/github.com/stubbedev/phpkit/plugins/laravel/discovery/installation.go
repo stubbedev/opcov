@@ -1,4 +1,4 @@
-package laravel
+package discovery
 
 import (
 	"io/fs"

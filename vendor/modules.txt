@@ -29,7 +29,7 @@ github.com/stubbedev/fsd
 ## explicit; go 1.27.5
 github.com/stubbedev/memory-go
 github.com/stubbedev/memory-go/internal/raw
-# github.com/stubbedev/phpkit v0.0.0-20261230072934-ac831a789477
+# github.com/stubbedev/phpkit v0.0.0-20261230131517-3cde209166ec
 ## explicit; go 1.27.5
 github.com/stubbedev/phpkit/analyzer
 github.com/stubbedev/phpkit/ast
@@ -46,10 +46,10 @@ github.com/stubbedev/phpkit/internal/inflect
 github.com/stubbedev/phpkit/internal/intern
 github.com/stubbedev/phpkit/internal/nearest
 github.com/stubbedev/phpkit/internal/offheap
+github.com/stubbedev/phpkit/internal/onemany
 github.com/stubbedev/phpkit/internal/packed
 github.com/stubbedev/phpkit/internal/parallel
 github.com/stubbedev/phpkit/internal/zendsort
-github.com/stubbedev/phpkit/laravel
 github.com/stubbedev/phpkit/lexer
 github.com/stubbedev/phpkit/names
 github.com/stubbedev/phpkit/parser
@@ -59,6 +59,7 @@ github.com/stubbedev/phpkit/phpfile
 github.com/stubbedev/phpkit/plugins
 github.com/stubbedev/phpkit/plugins/extension
 github.com/stubbedev/phpkit/plugins/laravel
+github.com/stubbedev/phpkit/plugins/laravel/discovery
 github.com/stubbedev/phpkit/project
 github.com/stubbedev/phpkit/symbols
 github.com/stubbedev/phpkit/token

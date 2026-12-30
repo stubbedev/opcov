@@ -55,24 +55,28 @@ type declarations struct {
 	supplies     []string
 	files        map[string]source
 	// sorted is the keys of files, until one is added or taken out.
-	sorted     atomic.Pointer[[]string]
-	read       atomic.Pointer[classMap]
-	mu         sync.Mutex
-	dirty      classMap
-	misses     int
-	users      map[string][]*class
-	traitUses  map[string][]string
-	aliases    map[string]int
-	shadows    map[ClassLike]*class
-	visiting   []string
-	parents    []*class
-	kept       []*class
-	scratch    []resolved
-	owners     []owner
-	fromParent [len(memberPasses)][]resolved
-	derived    derived
-	lineage    lineage
-	answered   []ask
+	sorted    atomic.Pointer[[]string]
+	read      atomic.Pointer[classMap]
+	mu        sync.Mutex
+	dirty     classMap
+	misses    int
+	users     map[string][]*class
+	traitUses map[string][]string
+	aliases   map[string]int
+	// aliasedTraits are those of the aliases under which a trait is used, or nil until they
+	// are asked for again.
+	aliasedTraits []string
+	shadows       map[ClassLike]*class
+	visiting      []string
+	parents       []*class
+	kept          []*class
+	scratch       []resolved
+	owners        []owner
+	fromParent    [len(memberPasses)][]resolved
+	derived       derived
+	declared      declared
+	lineage       lineage
+	answered      []ask
 }
 
 // New makes a codebase over the files that index has and the symbols of PHP.
@@ -99,17 +103,20 @@ func (c *declarations) view() *Codebase {
 func (c *Codebase) Set(path string, f *File) []string {
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
-	c.d.forget()
 	key := hostfs.Key(path)
 	old, had := c.d.files[key]
+	now := c.d.source(path)
+	now.path, now.file = path, f
+	c.d.forget(standsOver(old, now))
 	if !had {
 		c.d.sorted.Store(nil)
 	}
 	c.d.relate(old.file, f)
 	c.d.dropShadows(old.file)
 	c.d.indexTraitUses(key, old.file, f)
-	now := c.d.source(path)
-	now.path, now.file = path, f
+	if old.table == nil || now.table == nil || !old.table.DeclaresAs(now.table) {
+		c.d.declared.chosenAnew()
+	}
 	c.d.files[key] = now
 	c.d.indexAliases(old.aliases, now.aliases)
 	return c.d.retrySupply(c.d.invalidateUnset(old, now, c.d.invalidateExtended(old, now, c.d.invalidateRechosen(old, now, c.d.invalidateAll(old, now)))))
@@ -119,7 +126,8 @@ func (c *Codebase) Set(path string, f *File) []string {
 func (c *Codebase) SupplyClasses(s project.ClassSource) {
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
-	c.d.forget()
+	c.d.forget(nothingStands)
+	c.d.declared.chosenAnew()
 	c.d.index.SupplyClasses(s, scanSupplied)
 	c.d.supplying = s != nil
 	c.d.retrySupply(nil)
@@ -143,14 +151,15 @@ func (c *Codebase) Remove(path string) []string {
 	if !ok {
 		return nil
 	}
-	c.d.forget()
+	now := c.d.source(path)
+	c.d.forget(standsOver(old, now))
 	c.d.relate(old.file, nil)
+	c.d.declared.chosenAnew()
 	delete(c.d.files, key)
 	c.d.sorted.Store(nil)
 	c.d.indexAliases(old.aliases, nil)
 	c.d.dropShadows(old.file)
 	c.d.indexTraitUses(key, old.file, nil)
-	now := c.d.source(path)
 	return c.d.retrySupply(c.d.invalidateUnset(old, now, c.d.invalidateExtended(old, now, c.d.invalidateRechosen(old, now, c.d.invalidateAll(old, now)))))
 }
 
@@ -169,7 +178,7 @@ func (c *declarations) source(path string) source {
 
 func (c *declarations) indexAliases(old, now []string) {
 	if len(old)+len(now) > 0 {
-		c.lineage = nil
+		c.lineage, c.aliasedTraits = nil, nil
 	}
 	for _, key := range now {
 		c.aliases[key]++
@@ -1854,10 +1863,7 @@ func (c *Codebase) TraitUsersWithin(trait string, within func(path string) bool)
 	traits := []string{trait}
 	for next := 0; next < len(traits); next++ {
 		name := traits[next]
-		for alias := range c.d.aliases {
-			if len(c.d.traitUses[alias]) == 0 {
-				continue
-			}
+		for _, alias := range c.d.traitAliases() {
 			c.noteName(ofClass, alias)
 			if original, ok := c.d.decl(alias); ok && sameTrait(original.Name(), name) {
 				traits = withTrait(traits, alias)
@@ -1904,6 +1910,19 @@ func sameTrait(x, y string) bool {
 	return token.EqualFoldASCII(lexer.TrimLeadingSeparator(x), lexer.TrimLeadingSeparator(y))
 }
 
+func (c *declarations) traitAliases() []string {
+	if c.aliasedTraits == nil {
+		c.aliasedTraits = []string{}
+		for alias := range c.aliases {
+			if len(c.traitUses[alias]) > 0 {
+				c.aliasedTraits = append(c.aliasedTraits, alias)
+			}
+		}
+		slices.Sort(c.aliasedTraits)
+	}
+	return c.aliasedTraits
+}
+
 func (c *declarations) indexTraitUses(key string, old, now *File) {
 	for _, f := range [...]*File{old, now} {
 		if f == nil {
@@ -1912,6 +1931,7 @@ func (c *declarations) indexTraitUses(key string, old, now *File) {
 		for k := range f.Classes() {
 			for used := range k.Traits() {
 				t := traitKey(used)
+				c.aliasedTraits = nil
 				keys := slices.DeleteFunc(c.traitUses[t], func(k string) bool { return k == key })
 				if f == now {
 					keys = append(keys, key)

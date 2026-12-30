@@ -20,8 +20,7 @@ type magicMethod struct {
 }
 
 const (
-	anyParams   = -1
-	magicPrefix = "__"
+	anyParams = -1
 )
 
 var magicMethods = [...]magicMethod{
@@ -47,7 +46,7 @@ var magicMethods = [...]magicMethod{
 func (p *parser) magicMethodsOf(members ast.Nodes[ast.Member], typedSince token.Version) {
 	for _, m := range members.All() {
 		method, ok := ast.As[ast.Method](m)
-		if !ok || !strings.HasPrefix(method.Name().Span().Text(p.src), magicPrefix) {
+		if !ok || !strings.HasPrefix(method.Name().Span().Text(p.src), token.TextMagicPrefix) {
 			continue
 		}
 		for i := range magicMethods {

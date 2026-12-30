@@ -5,17 +5,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/stubbedev/phpkit/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 
 	"github.com/stubbedev/opcov/internal/index"
 )
 
 var migrationLoaders = []string{"loadmigrationsfrom", "migrator"}
 
-type migrated struct{ schema laravel.Schema }
+type migrated struct{ schema discovery.Schema }
 
-func unknownKeys(string) (laravel.ModelKey, laravel.Presence) {
-	return laravel.ModelKey{}, laravel.Unknown
+func unknownKeys(string) (discovery.ModelKey, discovery.Presence) {
+	return discovery.ModelKey{}, discovery.Unknown
 }
 
 func readMigrated(x *index.Index) migrated {
@@ -25,11 +25,11 @@ func readMigrated(x *index.Index) migrated {
 			return migrated{}
 		}
 	}
-	return migratedFrom(x.Project().FS(), laravel.MigrationsDir(x.Project().Autoload().Dir()))
+	return migratedFrom(x.Project().FS(), discovery.MigrationsDir(x.Project().Autoload().Dir()))
 }
 
 func migratedFrom(fsys fs.FS, dir string) migrated {
-	read, err := laravel.ReadMigrations(fsys, dir)
+	read, err := discovery.ReadMigrations(fsys, dir)
 	if err != nil {
 		return migrated{}
 	}
@@ -38,7 +38,7 @@ func migratedFrom(fsys fs.FS, dir string) migrated {
 
 func (m migrated) integer(table, column string) (nullable, isInteger bool) {
 	declared, presence := m.schema.Column(table, column)
-	if presence != laravel.Present || declared.Type != laravel.ColumnInt && declared.Type != laravel.ColumnNonNegativeInt {
+	if presence != discovery.Present || declared.Type != discovery.ColumnInt && declared.Type != discovery.ColumnNonNegativeInt {
 		return false, false
 	}
 	return declared.Nullable, true

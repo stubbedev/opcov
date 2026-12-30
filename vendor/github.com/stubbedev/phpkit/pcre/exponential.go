@@ -43,7 +43,7 @@ func (r Runaway) Input() string { return r.Start + strings.Repeat(r.Repeated, r.
 // nothing: the search is bounded, and leaves out patterns with recursion, conditions,
 // verbs or references by name.
 func Exponential(pattern string) (Runaway, bool) {
-	body, modifiers, err := split(pattern)
+	body, modifiers, err := Split(pattern)
 	if err != nil {
 		return Runaway{}, false
 	}

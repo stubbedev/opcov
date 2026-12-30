@@ -1,8 +1,8 @@
 package laravel
 
 import (
-	discovery "github.com/stubbedev/phpkit/laravel"
 	"github.com/stubbedev/phpkit/plugins"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 )
 
 const name = "laravel"

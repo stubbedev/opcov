@@ -56,8 +56,10 @@ const (
 	CharUpperF     = 'F'
 	CharUpperZ     = 'Z'
 	CharLowerA     = 'a'
+	CharLowerB     = 'b'
 	CharLowerE     = 'e'
 	CharLowerF     = 'f'
+	CharLowerX     = 'x'
 	CharLowerZ     = 'z'
 )
 
@@ -88,8 +90,10 @@ const (
 	TextCRLF                   = "\r\n"
 	TextNewline                = string(rune(CharNewline))
 	TextBlanks                 = string(rune(CharSpace)) + string(rune(CharTab))
+	TextQuotes                 = string(rune(CharSingleQuote)) + string(rune(CharDoubleQuote))
 	TextByteOrderMark          = "\uFEFF"
 	TextSpaces                 = " \t\n\r\v\f"
+	TextHexPrefix              = "0x"
 	TextPathSeparator          = "/"
 	TextCurrentDir             = "."
 	TextParentDir              = ".."

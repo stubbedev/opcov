@@ -122,3 +122,37 @@ func MethodName(src string, call Expr) string {
 	}
 	return token.TextNone
 }
+
+// DocOf gives the doc comment of a declaration, and an empty span for one that has none and
+// for any other node.
+func DocOf(n Node) Span {
+	switch n.Kind() {
+	case KindParam:
+		return Narrow[Param](n).Doc()
+	case KindConst:
+		return Narrow[Const](n).Doc()
+	case KindFunctionDecl:
+		return Narrow[FunctionDecl](n).Doc()
+	case KindClassDecl:
+		return Narrow[ClassDecl](n).Doc()
+	case KindInterfaceDecl:
+		return Narrow[InterfaceDecl](n).Doc()
+	case KindTraitDecl:
+		return Narrow[TraitDecl](n).Doc()
+	case KindEnumDecl:
+		return Narrow[EnumDecl](n).Doc()
+	case KindClassConst:
+		return Narrow[ClassConst](n).Doc()
+	case KindPropertyHook:
+		return Narrow[PropertyHook](n).Doc()
+	case KindProperty:
+		return Narrow[Property](n).Doc()
+	case KindMethod:
+		return Narrow[Method](n).Doc()
+	case KindTraitUse:
+		return Narrow[TraitUse](n).Doc()
+	case KindEnumCase:
+		return Narrow[EnumCase](n).Doc()
+	}
+	return Span{}
+}

@@ -18,7 +18,7 @@ const (
 	globalConfigFile    = "config.json"
 	authFile            = "auth.json"
 	authEnv             = "COMPOSER_AUTH"
-	defaultManifest     = "composer.json"
+	ManifestName        = "composer.json"
 	manifestExtension   = ".json"
 	lockExtension       = ".lock"
 	defaultVendorDir    = "vendor"
@@ -194,7 +194,7 @@ type locator struct {
 func (l *locator) manifestName() (string, bool, error) {
 	v, _ := l.env.get(manifestEnv)
 	if v = phpTrim(v); v == token.TextNone {
-		return filepath.Join(l.dir, defaultManifest), false, nil
+		return filepath.Join(l.dir, ManifestName), false, nil
 	}
 	at := strings.LastIndexFunc(v, isSeparator)
 	dir, err := l.paths.resolve(l.dir, v[:at+1])

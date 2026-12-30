@@ -41,15 +41,24 @@ func (d *derived) once(key any, create func() any) any {
 	return held
 }
 
-func (d *derived) forget() {
-	d.lock.Lock()
-	defer d.lock.Unlock()
-	clear(d.held)
+// summed is a key of what the files of the project add up to, each by itself. That stands over a
+// change of one that adds the same as before.
+type summed interface{ sameFrom(old, now source) bool }
+
+func standsOver(old, now source) func(key any) bool {
+	return func(key any) bool {
+		of, sums := key.(summed)
+		return sums && of.sameFrom(old, now)
+	}
 }
 
-// forget lets go before a change of what may be another after it.
-func (c *declarations) forget() {
-	c.derived.forget()
+func nothingStands(any) bool { return false }
+
+// forget lets go before a change of what may be another after it: of all but what stands.
+func (c *declarations) forget(stands func(key any) bool) {
+	c.derived.lock.Lock()
+	defer c.derived.lock.Unlock()
+	maps.DeleteFunc(c.derived.held, func(key, _ any) bool { return !stands(key) })
 	c.answered = append(c.answered[:0], ofFiles.about(token.TextNone))
 }
 
@@ -126,14 +135,24 @@ func (c *Codebase) BodiesRead(path string) bool {
 
 type memberNamesKey struct{}
 
+func (memberNamesKey) sameFrom(old, now source) bool {
+	was, is := newMemberNames(), newMemberNames()
+	was.add(old.file)
+	is.add(now.file)
+	return maps.Equal(was.moved, is.moved) && maps.Equal(was.byReference, is.byReference) && slices.Equal(was.renamed, is.renamed)
+}
+
+func newMemberNames() *memberNames {
+	return &memberNames{moved: map[string]mover{}, byReference: map[string]struct{}{}}
+}
+
 func (c *declarations) memberNames() *memberNames {
 	return c.derived.once(memberNamesKey{}, func() any {
-		names := &memberNames{moved: map[string]mover{}, byReference: map[string]struct{}{}, supplying: c.supplying}
+		names := newMemberNames()
+		names.supplying = c.supplying
 		names.add(c.builtins)
 		for _, s := range c.files {
-			if s.file != nil {
-				names.add(s.file)
-			}
+			names.add(s.file)
 		}
 		names.rename()
 		return names
@@ -141,6 +160,9 @@ func (c *declarations) memberNames() *memberNames {
 }
 
 func (n *memberNames) add(f *File) {
+	if f == nil {
+		return
+	}
 	for name := range f.MovedNames() {
 		n.moved[token.ToLowerASCII(name)] = mover{}
 	}
@@ -309,13 +331,7 @@ type hierarchy struct {
 // hierarchy is not noted: who asks for what is below a class is told when these are others.
 func (c *Codebase) hierarchy() *hierarchy {
 	return c.d.onceAsked(hierarchyKey{}, func() any {
-		files := make([]*File, 0, len(c.d.files))
-		for _, s := range c.d.files {
-			if s.file != nil {
-				files = append(files, s.file)
-			}
-		}
-		return &hierarchy{project: heirsIn(files...), builtin: c.d.builtinHeirs(), aliases: c.d.view().aliasesOf(), builtins: c.d.builtins, counted: map[string]int{}}
+		return &hierarchy{project: c.d.declared.heirsOf(c.d.files), builtin: c.d.builtinHeirs(), aliases: c.d.declared.aliasesOf(c.d.view().aliasesOf), builtins: c.d.builtins, counted: map[string]int{}}
 	}).(*hierarchy)
 }
 
@@ -534,23 +550,29 @@ func (c *Codebase) having(method string) []*class {
 // declaring gives what declares a method, by its lower-case name.
 func (c *Codebase) declaring(method string) []ClassLike {
 	c.noteName(ofDeclaring, method)
-	var found []ClassLike
-	for _, s := range c.d.files {
-		if s.file == nil || c.Builtin(s.file) {
-			continue
-		}
-		for class := range s.file.Classes() {
-			for m := range class.members() {
-				if m.Kind() == symbols.Method && token.EqualFoldASCII(m.Name(), method) {
-					found = append(found, class)
-				}
-			}
-		}
-	}
-	return found
+	return c.d.declared.declaring(method, c.d.files)
 }
 
 type extendedKey struct{}
+
+func (extendedKey) sameFrom(old, now source) bool {
+	was, is := map[string]string{}, map[string]string{}
+	old.file.addSupertypes(was)
+	now.file.addSupertypes(is)
+	return maps.Equal(was, is) && maps.Equal(old.file.classKeys(), now.file.classKeys())
+}
+
+// classKeys gives the lower-case names of the classes in the file.
+func (f *File) classKeys() map[string]struct{} {
+	keys := map[string]struct{}{}
+	if f == nil {
+		return keys
+	}
+	for class := range f.Classes() {
+		keys[token.ToLowerASCII(class.Name())] = struct{}{}
+	}
+	return keys
+}
 
 // extended are the builtin classes that others are a subtype of, by their lower-case name,
 // and the names of parents that nothing declares, which may be aliases of builtin ones.
@@ -595,9 +617,7 @@ func (c *declarations) extended() *extended {
 		if s.file == nil {
 			continue
 		}
-		for class := range s.file.Classes() {
-			declared[token.ToLowerASCII(class.Name())] = struct{}{}
-		}
+		maps.Copy(declared, s.file.classKeys())
 		s.file.addSupertypes(parents)
 	}
 	held := &extended{builtins: map[string]struct{}{}}

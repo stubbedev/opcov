@@ -14,7 +14,7 @@ const (
 // Check tells why PHP does not compile a pattern, with its delimiters and modifiers. It
 // gives no error for one with syntax that the package does not know.
 func Check(pattern string) error {
-	body, modifiers, err := split(pattern)
+	body, modifiers, err := Split(pattern)
 	if err != nil {
 		return err
 	}

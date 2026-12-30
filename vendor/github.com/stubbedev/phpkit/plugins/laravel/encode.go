@@ -11,8 +11,8 @@ import (
 	"github.com/stubbedev/phpkit/internal/cache"
 	"github.com/stubbedev/phpkit/internal/codec"
 	"github.com/stubbedev/phpkit/internal/packed"
-	discovery "github.com/stubbedev/phpkit/laravel"
 	"github.com/stubbedev/phpkit/lexer"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )

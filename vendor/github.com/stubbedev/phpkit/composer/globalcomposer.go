@@ -17,7 +17,7 @@ func (l *locator) checkGlobalComposer(created config, manifestDir string) error 
 	if err != nil || realHome == manifestDir {
 		return err
 	}
-	if l.globalManifest, err = l.homeFile(defaultManifest); err != nil {
+	if l.globalManifest, err = l.homeFile(ManifestName); err != nil {
 		return err
 	}
 	data, found, err := readIfFile(l.host.FS, l.globalManifest)

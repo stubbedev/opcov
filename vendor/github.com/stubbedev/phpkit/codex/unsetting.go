@@ -16,6 +16,10 @@ var PropertyMethods = [...]string{token.TextGet, token.TextSet, token.TextIssetM
 
 type unsettingKey struct{}
 
+func (unsettingKey) sameFrom(old, now source) bool {
+	return len(old.aliases)+len(now.aliases) == 0 && slices.Equal(old.file.unsetFacts(), now.file.unsetFacts())
+}
+
 // unsetting holds the properties that any code unsets, and the lower-case names of the
 // classes and traits that have one of PropertyMethods or are above one that does. Looked
 // counts the names that were gone through to find them.
@@ -176,8 +180,7 @@ func (f *File) unsetFacts() []unsetFact {
 // invalidateUnset adds the classes of which MayBeUnset or SubclassAccesses tells something
 // else once a file changed. What an alias stood for before is not kept.
 func (c *declarations) invalidateUnset(old, now source, changed []string) []string {
-	aliased := len(old.aliases)+len(now.aliases) > 0
-	if len(c.derived.unset) == 0 || !aliased && slices.Equal(old.file.unsetFacts(), now.file.unsetFacts()) {
+	if len(c.derived.unset) == 0 || (unsettingKey{}).sameFrom(old, now) {
 		return changed
 	}
 	held := c.unsetting()

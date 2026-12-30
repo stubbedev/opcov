@@ -13,7 +13,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/hostfs"
-	"github.com/stubbedev/phpkit/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
@@ -30,7 +30,7 @@ const (
 var fixedBases = []string{scripts.ServiceProvider, ClassFacade}
 
 func configuresModel(member string) bool {
-	for field := range laravel.NumModelFields {
+	for field := range discovery.NumModelFields {
 		if strings.EqualFold(field.Name(), member) {
 			return true
 		}

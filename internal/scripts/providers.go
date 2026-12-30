@@ -6,7 +6,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/consteval"
-	"github.com/stubbedev/phpkit/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 )
 
 const (
@@ -82,15 +82,15 @@ func (l providerLists) listed() ([]string, error) {
 }
 
 func (a Application) configCache(files Files) string {
-	return laravel.ConfigCachePath(a.base, files.Env)
+	return discovery.ConfigCachePath(a.base, files.Env)
 }
 
 func (a Application) EventsCache(files Files) string {
-	return laravel.EventsCachePath(a.base, files.Env)
+	return discovery.EventsCachePath(a.base, files.Env)
 }
 
 func (a Application) DiscoveryCaches(files Files) []string {
-	return []string{a.configCache(files), a.EventsCache(files), laravel.PackagesCachePath(files.Root(), files.Env)}
+	return []string{a.configCache(files), a.EventsCache(files), discovery.PackagesCachePath(files.Root(), files.Env)}
 }
 
 func (l providerLists) cached() ([]string, bool, error) {
@@ -229,7 +229,7 @@ func (l providerList) collection(e ast.Expr) ([]string, bool) {
 }
 
 func (l providerList) constructed(created ast.New) ([]string, bool) {
-	if !l.isClass(created.Class(), laravel.ClassDefaultProviders) {
+	if !l.isClass(created.Class(), discovery.ClassDefaultProviders) {
 		return nil, false
 	}
 	given, ok := l.argument(created.Args(), 0, providersKey)

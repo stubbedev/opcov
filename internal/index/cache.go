@@ -13,7 +13,7 @@ import (
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/names"
-	application "github.com/stubbedev/phpkit/plugins/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/symbols"
 
 	"github.com/stubbedev/opcov/internal/blade"
@@ -207,9 +207,9 @@ func (f cachedFile) decode(path, abs string) (scanned, error) {
 	if err != nil {
 		return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
 	}
-	var findings *application.Findings
+	var findings *laravel.Findings
 	if len(f.findings) > 0 {
-		if findings, err = application.DecodeFindings([]byte(f.findings), abs, f.stamp, Version); err != nil {
+		if findings, err = laravel.DecodeFindings([]byte(f.findings), abs, f.stamp, Version); err != nil {
 			return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
 		}
 	}

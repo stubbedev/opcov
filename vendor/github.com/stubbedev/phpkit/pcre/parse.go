@@ -289,6 +289,9 @@ func (p *parser) quantifier(atom int) (int, error) {
 		low, high = n, m
 		p.at += size
 	}
+	if p.nodes[atom].matchesNothing() {
+		return 0, ErrSyntax
+	}
 	p.skipIgnored()
 	mode := repeatGreedy
 	if !p.done() {
@@ -302,6 +305,11 @@ func (p *parser) quantifier(atom int) (int, error) {
 		}
 	}
 	return p.add(node{kind: kindQuantified, repeat: mode, min: low, max: high, children: p.keep(atom)}), nil
+}
+
+// matchesNothing tells whether the node is one that PCRE lets no quantifier follow, as it takes no text.
+func (n node) matchesNothing() bool {
+	return n.kind == kindToken && (n.token == tokenAnchor || n.token == tokenMatchReset)
 }
 
 func braces(s string) (low, high, size int, ok bool) {
@@ -707,7 +715,8 @@ func (p *parser) group() error {
 	return nil
 }
 
-func split(pattern string) (body, modifiers string, err error) {
+// Split takes a pattern apart: what is between its delimiters, and its modifiers.
+func Split(pattern string) (body, modifiers string, err error) {
 	pattern = strings.TrimLeft(pattern, LeadingSpace)
 	if pattern == token.TextNone {
 		return token.TextNone, token.TextNone, ErrDelimiter

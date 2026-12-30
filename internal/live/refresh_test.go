@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stubbedev/phpkit/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 
 	"github.com/stubbedev/opcov/internal/canonical/canonicaltest"
 	"github.com/stubbedev/opcov/internal/index"
@@ -300,10 +300,10 @@ func TestAWrittenOrDeletedFileAsksForARebuildOnlyWhenTheIndexCouldReadIt(t *test
 		{viewsFixture, "resources/views/livewire/counter.blade.php", "<div></div>\n", fmt.Sprintf(reasonEdit, "resources/views/livewire/counter.blade.php", index.Declarations)},
 		{viewsFixture, "resources/views/livewire/added.blade.php", "<div></div>\n", fmt.Sprintf(reasonNotSource, "resources/views/livewire/added.blade.php")},
 		{viewsFixture, "resources/views/fresh/added.blade.php", "<div></div>\n", fmt.Sprintf(reasonNotSource, "resources/views/fresh/added.blade.php")},
-		{projectFixture, laravel.ConfigCache, cached, fmt.Sprintf(reasonInput, laravel.ConfigCache)},
-		{projectFixture, laravel.EventsCache, cached, fmt.Sprintf(reasonInput, laravel.EventsCache)},
-		{projectFixture, laravel.PackagesCache, cached, fmt.Sprintf(reasonInput, laravel.PackagesCache)},
-		{projectFixture, laravel.RoutesCache, cached, leftAlone},
+		{projectFixture, discovery.ConfigCache, cached, fmt.Sprintf(reasonInput, discovery.ConfigCache)},
+		{projectFixture, discovery.EventsCache, cached, fmt.Sprintf(reasonInput, discovery.EventsCache)},
+		{projectFixture, discovery.PackagesCache, cached, fmt.Sprintf(reasonInput, discovery.PackagesCache)},
+		{projectFixture, discovery.RoutesCache, cached, leftAlone},
 		{scriptsFixture, "routes/dead.php", empty, fmt.Sprintf(reasonNotSource, "routes/dead.php")},
 	} {
 		t.Run(c.path, func(t *testing.T) {

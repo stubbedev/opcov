@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/codex"
-	discovery "github.com/stubbedev/phpkit/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"

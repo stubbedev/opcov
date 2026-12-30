@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/stubbedev/phpkit/hostfs"
-	"github.com/stubbedev/phpkit/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 
 	"github.com/stubbedev/opcov/internal/index"
 )
@@ -41,18 +41,18 @@ func TestTheMigrationsOfAnOverlaidProjectAreThoseOfItsSide(t *testing.T) {
 	for name, c := range map[string]struct {
 		onDisk  []string
 		overlay index.Overlaid
-		want    laravel.Presence
+		want    discovery.Presence
 	}{
-		"a migration the diff adds":    {[]string{addedMigration}, index.Absent(), laravel.Missing},
-		"a migration the diff deletes": {nil, index.Contents([]byte(createsAdded)), laravel.Present},
+		"a migration the diff adds":    {[]string{addedMigration}, index.Absent(), discovery.Missing},
+		"a migration the diff deletes": {nil, index.Contents([]byte(createsAdded)), discovery.Present},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := overlay(t, migratedProject(t, c.onDisk...), map[string]index.Overlaid{addedMigration: c.overlay})
-			read, err := laravel.ReadMigrations(p.FS(), laravel.MigrationsDir(p.Root()))
+			read, err := discovery.ReadMigrations(p.FS(), discovery.MigrationsDir(p.Root()))
 			if err != nil {
 				t.Fatal(err)
 			}
-			schema := read.Schema(func(string) (laravel.ModelKey, laravel.Presence) { return laravel.ModelKey{}, laravel.Unknown })
+			schema := read.Schema(func(string) (discovery.ModelKey, discovery.Presence) { return discovery.ModelKey{}, discovery.Unknown })
 			if _, got := schema.Column(addedTable, addedColumn); got != c.want {
 				t.Errorf("the column of the migration is %v, want %v", got, c.want)
 			}

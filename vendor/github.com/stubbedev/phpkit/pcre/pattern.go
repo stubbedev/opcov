@@ -73,7 +73,7 @@ const (
 // Parse reads the capturing groups of a pattern and what they match. It gives ErrUnsupported
 // for syntax that the package does not know.
 func Parse(pattern string) (*Pattern, error) {
-	body, modifiers, err := split(pattern)
+	body, modifiers, err := Split(pattern)
 	if err != nil {
 		return nil, err
 	}

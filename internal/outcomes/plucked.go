@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
-	"github.com/stubbedev/phpkit/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/consumers"
@@ -206,7 +206,7 @@ func (f *file) plainTable(model string) (string, bool) {
 		return "", false
 	}
 	if f.frameworkOwns(target.Property, model, tableProperty) {
-		return laravel.DefaultTable(class.Name())
+		return discovery.DefaultTable(class.Name())
 	}
 	declared, _ := class.Property(tableProperty)
 	value := declared.Member().Value()

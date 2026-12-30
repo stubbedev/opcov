@@ -149,8 +149,8 @@ func (t *Table) Class(name string, at uint32) string {
 }
 
 // Imported gives the full name that a use statement gives to a name written at an offset.
-func (t *Table) Imported(name string, at uint32) (string, bool) {
-	return t.view().imported(t.scopes.at(at), Class, name, at)
+func (t *Table) Imported(of Symbol, name string, at uint32) (string, bool) {
+	return t.view().imported(t.scopes.at(at), of, name, at)
 }
 
 // Namespace gives the namespace at an offset, without a leading separator.

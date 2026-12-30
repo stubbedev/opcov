@@ -77,6 +77,8 @@ type verbosity uint8
 const (
 	precise verbosity = iota
 	valueLevel
+	// asSource is precise with full names, as code in any namespace and class writes them.
+	asSource
 )
 
 const caseFlags = Lowercase | Uppercase
@@ -110,6 +112,17 @@ func (t Type) String() string { return string(t.AppendTo(nil)) }
 // left out. It stops at a length. String keeps everything, and can be parsed again.
 func (t Type) Describe() string { return string(t.appendAt(nil, valueLevel)) }
 
+// AppendSource appends String to b as a docblock in any namespace writes it: with a leading
+// separator before the names of classes, and static and $this without their class.
+func (t Type) AppendSource(b []byte) []byte { return t.appendAt(b, asSource) }
+
+func (v verbosity) appendClass(b []byte, class string) []byte {
+	if v == asSource && !token.IsClassFetchWord(class) && !strings.HasPrefix(class, token.TextNamespaceSeparator) {
+		b = append(b, token.CharBackslash)
+	}
+	return append(b, class...)
+}
+
 // AppendTo appends String to b.
 func (t Type) AppendTo(b []byte) []byte { return t.appendAt(b, precise) }
 
@@ -136,7 +149,7 @@ func (t Type) appendAt(b []byte, v verbosity) []byte {
 		return b
 	case KindObject:
 		b = append(b, token.TextObject...)
-		if subtracted := t.Subtracted(); !subtracted.IsNil() && v == precise {
+		if subtracted := t.Subtracted(); !subtracted.IsNil() && v != valueLevel {
 			b = appendOperand(append(b, token.CharTilde), subtracted, v)
 		}
 		return b
@@ -167,7 +180,7 @@ func (t Type) appendAt(b []byte, v verbosity) []byte {
 		if v == valueLevel {
 			return appendQuoted(b, t.Class())
 		}
-		return append(append(append(b, t.Class()...), token.TextDoubleColon...), token.TextClass...)
+		return append(append(v.appendClass(b, t.Class()), token.TextDoubleColon...), token.TextClass...)
 	case KindResource:
 		return append(b, resourceWords[t.Resource()]...)
 	case KindObjectShape:
@@ -176,9 +189,10 @@ func (t Type) appendAt(b []byte, v verbosity) []byte {
 		return t.appendNamed(b, v)
 	case KindEnumCase, KindClassConst:
 		if class := t.Class(); class != token.TextNone {
-			b = append(append(b, class...), token.TextDoubleColon...)
+			b = append(v.appendClass(b, class), token.TextDoubleColon...)
+			return append(b, t.Name()...)
 		}
-		return append(b, t.Name()...)
+		return v.appendClass(b, t.Name())
 	case KindTemplate:
 		b = append(b, t.Name()...)
 		if t.has(flagNarrowed) {
@@ -219,7 +233,7 @@ func (t Type) appendAt(b []byte, v verbosity) []byte {
 		return b
 	case KindShape:
 		word := token.TextArray
-		switch list := t.describedAsList() || v == precise && t.IsList() && t.Unsealed(); {
+		switch list := t.describedAsList() || v != valueLevel && t.IsList() && t.Unsealed(); {
 		case t.has(flagNonEmpty) && list:
 			word = phpdoc.KeywordNonEmptyList
 		case t.has(flagNonEmpty):
@@ -423,13 +437,21 @@ func appendEscaped(b []byte, s string) []byte {
 
 func (t Type) appendNamed(b []byte, v verbosity) []byte {
 	late := t.Late()
+	if v == asSource && late != Exact {
+		if late == This {
+			return append(b, token.TextVariablePrefix+token.TextThis...)
+		}
+		return append(b, token.TextStatic...)
+	}
 	switch late {
 	case Static:
 		b = append(append(b, token.TextStatic...), token.CharLeftParen)
 	case This:
 		b = append(append(b, wordThis...), token.CharLeftParen)
 	}
-	if class := t.Class(); keywordName(class) {
+	if class := t.Class(); v == asSource {
+		b = v.appendClass(b, class)
+	} else if keywordName(class) {
 		b = append(append(b, token.CharBackslash), class...)
 	} else {
 		b = append(b, class...)
@@ -644,6 +666,9 @@ func keyIdentifier(key string) bool {
 }
 
 func (t Type) appendCallable(b []byte, v verbosity) []byte {
+	if v == asSource && t.Form() == Closure {
+		b = append(b, token.CharBackslash)
+	}
 	if !t.HasSignature() {
 		return append(b, callableWord(t)...)
 	}

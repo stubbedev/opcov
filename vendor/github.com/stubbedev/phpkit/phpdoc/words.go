@@ -3,7 +3,8 @@ package phpdoc
 import "github.com/stubbedev/phpkit/token"
 
 const (
-	utf8Start = 0x80
+	utf8Start   = 0x80
+	TextTagMark = "@"
 
 	nameTemplateCovariant     = "template-covariant"
 	nameTemplateContravariant = "template-contravariant"

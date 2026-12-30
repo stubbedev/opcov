@@ -83,9 +83,9 @@ func (a *Analyzer) unusedInput(w *writeFlow, v ast.Variable, head ast.Span, repo
 	name := ast.VariableName(a.src.Text, v)
 	switch w.valueUse(name, v.ID()) {
 	case valueUnused:
-		a.breach(reported.unused, head, reported.msgUnused, a.fn.subject, name)
+		a.breachIn(reported.unused, head, v.Span(), reported.msgUnused, a.fn.subject, name)
 	case valueFeedsUnused:
-		a.breach(reported.flow, head, reported.msgFlow, a.fn.subject, name)
+		a.breachIn(reported.flow, head, v.Span(), reported.msgFlow, a.fn.subject, name)
 	}
 }
 

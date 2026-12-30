@@ -284,6 +284,19 @@ var tagNames = func() map[string]tagName {
 
 func (k TagKind) String() string { return tagSpecs[k].label }
 
+// Written gives the tag as a comment has it, with the prefix that PHPStan asks for.
+func (k TagKind) Written() string {
+	if tagSpecs[k].reported == onlyPHPStan {
+		return TextTagMark + prefixPHPStan + tagSpecs[k].label
+	}
+	return TextTagMark + tagSpecs[k].label
+}
+
+// TemplateWritten gives the tag of a template with a variance.
+func TemplateWritten(v Variance) string {
+	return TextTagMark + [...]string{Invariant: nameTemplate, Covariant: nameTemplateCovariant, Contravariant: nameTemplateContravariant}[v]
+}
+
 // Modelled tells whether phpkit makes use of the tag: it does not of an unknown one, @since
 // and @removed.
 func (k TagKind) Modelled() bool { return k != TagOther && k != TagSince && k != TagRemoved }

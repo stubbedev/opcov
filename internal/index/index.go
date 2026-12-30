@@ -16,13 +16,13 @@ import (
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/composer"
 	"github.com/stubbedev/phpkit/hostfs"
-	"github.com/stubbedev/phpkit/laravel"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/parser"
 	"github.com/stubbedev/phpkit/phpdoc"
 	"github.com/stubbedev/phpkit/phpfile"
 	"github.com/stubbedev/phpkit/plugins"
-	application "github.com/stubbedev/phpkit/plugins/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel/discovery"
 	"github.com/stubbedev/phpkit/project"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
@@ -116,7 +116,7 @@ type scanned struct {
 	source   *Source
 	table    *symbols.Table
 	reach    reach
-	findings *application.Findings
+	findings *laravel.Findings
 	cached   cachedFile
 	fresh    bool
 }
@@ -148,12 +148,12 @@ func BuildCached(p *Project, scans *Scans, save func(*Cache) error) (*Index, err
 	return x, nil
 }
 
-func discover(p *Project, packages []composer.Package, files []scanned, providers []scripts.Provider) (*application.App, error) {
+func discover(p *Project, packages []composer.Package, files []scanned, providers []scripts.Provider) (*laravel.App, error) {
 	sources := make([]string, 0, len(files)+len(providers))
-	findings := make(map[string]*application.Findings, len(files))
+	findings := make(map[string]*laravel.Findings, len(files))
 	held := heldFS{FS: p.FS(), texts: make(map[string]string, len(files))}
 	for _, f := range files {
-		if f.source.Abs == laravel.Path || f.findings == nil {
+		if f.source.Abs == discovery.Path || f.findings == nil {
 			continue
 		}
 		sources = append(sources, f.source.Abs)
@@ -167,9 +167,9 @@ func discover(p *Project, packages []composer.Package, files []scanned, provider
 			sources = append(sources, abs)
 		}
 	}
-	app, err := application.DiscoverHeld(
+	app, err := laravel.DiscoverHeld(
 		plugins.Project{Host: composer.Host{FS: held, Environ: p.env}, Autoload: p.Autoload(), Packages: packages, Sources: sources, Version: Version},
-		func(path string) (*application.Findings, bool) {
+		func(path string) (*laravel.Findings, bool) {
 			found, ok := findings[path]
 			return found, ok
 		},
@@ -234,7 +234,7 @@ type walk struct {
 	followed    []string
 	configured  scripts.Configuration
 	layout      scripts.Application
-	app         *application.App
+	app         *laravel.App
 	lookups     *lookups
 	views       *views.Catalog
 	untyped     []views.Untyped
@@ -346,7 +346,7 @@ func (w *walker) settle() error {
 	}
 }
 
-func (w *walker) facadeRoots(app *application.App) error {
+func (w *walker) facadeRoots(app *laravel.App) error {
 	for _, facade := range app.Facades() {
 		root, _ := app.FacadeRootNamed(facade)
 		if abs, ok := w.p.ClassFile(root); ok {
@@ -356,7 +356,7 @@ func (w *walker) facadeRoots(app *application.App) error {
 	return w.drain()
 }
 
-func (w *walker) containerKeys(app *application.App) error {
+func (w *walker) containerKeys(app *laravel.App) error {
 	bound := make([][]string, len(w.files))
 	parallel.For(len(w.files), func(i int) {
 		if w.files[i].reach != everything {
@@ -446,7 +446,7 @@ func reachable(live *Project, scans *Scans) (walk, error) {
 	if err != nil {
 		return walk{}, fmt.Errorf(errPackages, p.Root(), err)
 	}
-	from := laravel.Project{FS: p.FS(), Autoload: p.Autoload(), Env: p.Env, Packages: packages}
+	from := discovery.Project{FS: p.FS(), Autoload: p.Autoload(), Env: p.Env, Packages: packages}
 	installed, err := installation(from)
 	if err != nil {
 		return walk{}, fmt.Errorf(errInstalled, p.Root(), err)
@@ -492,7 +492,7 @@ func reachable(live *Project, scans *Scans) (walk, error) {
 			return walk{}, err
 		}
 	}
-	var app *application.App
+	var app *laravel.App
 	if installed != nil {
 		if app, err = discover(p, packages, w.running(), providers); err != nil {
 			return walk{}, err
@@ -511,9 +511,9 @@ func reachable(live *Project, scans *Scans) (walk, error) {
 	return walk{files: w.files, lookups: p.lookups, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, layout: layout, app: app, views: catalog, untyped: untyped, kept: w.kept}, nil
 }
 
-func installation(from laravel.Project) (*laravel.Installation, error) {
+func installation(from discovery.Project) (*discovery.Installation, error) {
 	installed, err := from.Installation()
-	if errors.Is(err, laravel.ErrNotLaravel) {
+	if errors.Is(err, discovery.ErrNotLaravel) {
 		return nil, nil
 	}
 	if err != nil {
@@ -522,7 +522,7 @@ func installation(from laravel.Project) (*laravel.Installation, error) {
 	return &installed, nil
 }
 
-func follow(p *Project, from laravel.Project, installed *laravel.Installation) (*scripts.Follower, []string, error) {
+func follow(p *Project, from discovery.Project, installed *discovery.Installation) (*scripts.Follower, []string, error) {
 	app, ok, err := scripts.ReadApplication(p)
 	if err != nil || !ok {
 		return nil, nil, err
@@ -592,12 +592,12 @@ func (s *Source) Parsed() scripts.Parsed { return s.parsed }
 
 func (s *Source) Lowered() string { return s.parsed.Lowered() }
 
-func aliases(p *Project, installed *laravel.Installation) (scanned, error) {
+func aliases(p *Project, installed *discovery.Installation) (scanned, error) {
 	found, err := installed.Aliases()
 	if err != nil {
 		return scanned{}, fmt.Errorf(errAliases, p.Root(), err)
 	}
-	f, err := parse(laravel.Path, laravel.Path, found.Source(), declarations)
+	f, err := parse(discovery.Path, discovery.Path, found.Source(), declarations)
 	if err != nil {
 		return scanned{}, err
 	}
@@ -629,8 +629,8 @@ func parse(path, abs, src string, r reach) (scanned, error) {
 		includes:   included(abs, table),
 	}
 	f := scanned{source: source, table: table, reach: v.reach}
-	if application.Reads([]byte(src)) {
-		f.findings = application.Find(phpfile.New(v.abs, src, tree, resolved), Version)
+	if laravel.Reads([]byte(src)) {
+		f.findings = laravel.Find(phpfile.New(v.abs, src, tree, resolved), Version)
 	}
 	if v.reach.parsed() {
 		source.tree.Store(tree)
@@ -728,7 +728,7 @@ func (x *Index) Codebase() *codex.Codebase { return x.codebase }
 
 func (x *Index) Hierarchy() *Hierarchy { return x.hierarchy }
 
-func (x *Index) Application() (*application.App, bool) {
+func (x *Index) Application() (*laravel.App, bool) {
 	return x.hierarchy.app, x.hierarchy.app != nil
 }
 

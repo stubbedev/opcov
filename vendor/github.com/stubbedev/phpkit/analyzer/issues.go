@@ -1948,6 +1948,16 @@ type Issue struct {
 	position   int
 	types      [2]types.Type
 	counts     [2]int
+	focus      ast.Span
+}
+
+// Focus gives the part of the Span that is wrong, for an issue which stands at a larger place
+// as PHPStan has it, and else the Span.
+func (i Issue) Focus() ast.Span {
+	if i.focus == (ast.Span{}) {
+		return i.Span
+	}
+	return i.focus
 }
 
 // RestsOnPHPDoc tells whether the issue would be gone if a docblock were wrong.

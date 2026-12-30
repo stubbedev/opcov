@@ -7,6 +7,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/internal/packed"
+	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/phpdoc"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
@@ -441,7 +442,9 @@ func (s *scanner) pseudoMethod(t *phpdoc.Tag) {
 
 func (s *scanner) Class(name string, at uint32) string { return s.names.Class(name, at) }
 
-func (s *scanner) Imported(name string, at uint32) (string, bool) { return s.names.Imported(name, at) }
+func (s *scanner) Imported(name string, at uint32) (string, bool) {
+	return s.names.Imported(names.Class, name, at)
+}
 
 func (s *scanner) Self() string { return s.scope.self }
 

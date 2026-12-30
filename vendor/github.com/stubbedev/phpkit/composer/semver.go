@@ -93,13 +93,14 @@ var (
 )
 
 func normalizeVersion(version string) error {
-	if !versionNormalizes(version) {
+	if !IsVersion(version) {
 		return fmt.Errorf(errVersionString, version)
 	}
 	return nil
 }
 
-func versionNormalizes(version string) bool {
+// IsVersion tells whether Composer takes a text for a version, as its VersionParser does.
+func IsVersion(version string) bool {
 	version = phpTrim(version)
 	if m := semverAlias().FindStringSubmatch(version); m != nil {
 		version = m[1]
@@ -192,16 +193,16 @@ func constraintParses(c string) bool {
 		return true
 	}
 	if m := constraintTilde().FindStringSubmatch(c); m != nil {
-		return !strings.HasPrefix(c, semverTildeOperator) && versionNormalizes(c[1:]+lowerBoundSuffix(m))
+		return !strings.HasPrefix(c, semverTildeOperator) && IsVersion(c[1:]+lowerBoundSuffix(m))
 	}
 	if m := constraintCaret().FindStringSubmatch(c); m != nil {
-		return versionNormalizes(c[1:] + lowerBoundSuffix(m))
+		return IsVersion(c[1:] + lowerBoundSuffix(m))
 	}
 	if m := constraintRange().FindStringSubmatch(c); m != nil {
-		return versionNormalizes(m[1]) && versionNormalizes(m[constraintRangeTo])
+		return IsVersion(m[1]) && IsVersion(m[constraintRangeTo])
 	}
 	version := constraintComparator().FindStringSubmatch(c)[constraintVersionGroup]
-	return versionNormalizes(version) || strings.HasSuffix(version, semverDevSuffix) && constraintBranch().MatchString(version)
+	return IsVersion(version) || strings.HasSuffix(version, semverDevSuffix) && constraintBranch().MatchString(version)
 }
 
 func lowerBoundSuffix(m []string) string {
