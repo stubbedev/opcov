@@ -13,7 +13,7 @@ runs:
       with:
         extra_nix_config: |
           fallback = true
-    - uses: stubbedev/xilo@e610524c31133f31d1f8b7e459ee1ea055766144 # v2.0.5
+    - uses: stubbedev/xilo@ef469576c6603d3d34360505a680ab544108b992 # v2.0.10
       continue-on-error: true
       with:
         url: https://xilos.dev
