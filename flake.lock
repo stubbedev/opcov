@@ -88,12 +88,29 @@
         "type": "github"
       }
     },
+    "phpelt": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798843444,
+        "narHash": "sha256-j6f9TXd7yR5gyzuSfNylYmZxKwSKxgFH539iIXNv9nY=",
+        "owner": "stubbedev",
+        "repo": "phpelt",
+        "rev": "b567c57b171d82e57ad5460df9ecb10904984cfe",
+        "type": "github"
+      },
+      "original": {
+        "owner": "stubbedev",
+        "repo": "phpelt",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "crane": "crane",
         "devtools": "devtools",
         "flake-parts": "flake-parts",
         "nixpkgs": "nixpkgs_2",
+        "phpelt": "phpelt",
         "rust-overlay": "rust-overlay",
         "treefmt-nix": "treefmt-nix"
       }

@@ -1,4 +1,4 @@
-{
+{inputs, ...}: {
   perSystem = {
     config,
     lib,
@@ -55,6 +55,7 @@
             RUSTC_WRAPPER = lib.getExe pkgs.sccache;
             CGO_ENABLED = "0";
             GOTOOLCHAIN = "local";
+            PHPELT_SOURCE = "${inputs.phpelt}";
           }
           // env;
       };

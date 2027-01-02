@@ -25,6 +25,10 @@
       url = "github:stubbedev/flakes.nix";
       inputs.flake-parts.follows = "flake-parts";
     };
+    phpelt = {
+      url = "github:stubbedev/phpelt";
+      flake = false;
+    };
   };
 
   outputs = inputs @ {

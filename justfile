@@ -55,6 +55,17 @@ phpt:
     extension="$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "opcov_ext") | .filenames[]' <<<"$artifacts")"
     just phpt-run "$extension" tests/phpt
 
+# Run PHPUnit 12 and 13, Pest 4 and 5 and paratest with the built extension, through the tests of the phpelt that flake.lock pins: each has to give the same report.
+[script]
+runners:
+    artifacts="$(cargo build --locked --package opcov-ext --message-format=json-render-diagnostics)"
+    PHPELT_TEST_OPCOV="$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "opcov_ext") | .filenames[]' <<<"$artifacts")"
+    export PHPELT_TEST_OPCOV
+    output="$(mktemp)"
+    trap 'rm "$output"' EXIT
+    go test -C "$PHPELT_SOURCE" -v -count=1 -timeout 20m -run '^TestRunners$' ./coverage/run | tee "$output"
+    grep -q '^--- PASS: TestRunners ' "$output" || { echo "runners: phpelt's TestRunners did not run" >&2; exit 1; }
+
 # Run the .phpt tests under `paths` with php-src's run-tests.php, loading the extension at `extension`.
 [script]
 phpt-run extension +paths:
