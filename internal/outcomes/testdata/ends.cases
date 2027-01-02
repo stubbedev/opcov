@@ -1,4 +1,0 @@
-# path function unreachable
-app/Tokens.php ensureTokensLeft yes
-app/Tokens.php staticEnding yes
-app/Tokens.php returning no

@@ -1,5 +1,0 @@
-{"targets": ["method App\\Services\\Report::run", "method App\\Services\\Report::stats"], "within": ["routes", "app/Uses", "tests"]}
--- tests --
--- want --
-routes/console.php:10 method App\Services\Report::run typed
-routes/console.php:13 method App\Services\Report::stats typed

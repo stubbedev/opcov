@@ -1,2 +1,0 @@
-{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
--- want --

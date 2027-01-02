@@ -1,3 +1,0 @@
-{"targets": ["method App\\Providers\\RedisProvider::boot"], "within": ["app/Uses/Calls.php"]}
--- want --
-app/Uses/Calls.php:84 method App\Providers\RedisProvider::boot by_name

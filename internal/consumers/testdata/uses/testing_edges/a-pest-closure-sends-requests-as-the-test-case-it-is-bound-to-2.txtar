@@ -1,3 +1,0 @@
-{"targets": ["method App\\Http\\Controllers\\OrderController::index"], "within": ["tests/Unit"]}
--- want --
--- tests --

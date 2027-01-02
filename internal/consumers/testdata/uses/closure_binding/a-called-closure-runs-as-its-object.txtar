@@ -1,4 +1,0 @@
-{"targets": ["method Illuminate\\Database\\Eloquent\\Factories\\Factory::modelName"], "within": ["app", "database", "routes", "tests"]}
--- want --
-app/Providers/AppServiceProvider.php:58 method Illuminate\Database\Eloquent\Factories\Factory::modelName typed
--- tests --

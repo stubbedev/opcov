@@ -1,9 +1,0 @@
-{
-    "packages": [
-        {
-            "name": "laravel/framework"
-        }
-    ],
-    "dev": true,
-    "dev-package-names": []
-}

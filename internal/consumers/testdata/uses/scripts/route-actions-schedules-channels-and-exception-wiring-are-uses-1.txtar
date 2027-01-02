@@ -1,3 +1,0 @@
-{"targets": ["method App\\Http\\Controllers\\OrderController::show"], "within": []}
--- want --
-routes/web/nested.php:6 method App\Http\Controllers\OrderController::show typed

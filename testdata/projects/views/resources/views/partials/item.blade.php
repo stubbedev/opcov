@@ -1,1 +1,0 @@
-<li>{{ $post->title() }}</li>

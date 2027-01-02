@@ -1,3 +1,0 @@
-{"targets": ["method App\\Jobs\\Prepared::prepareForDispatch"], "within": ["app/Uses"]}
--- want --
-app/Uses/Dispatches.php:32 method App\Jobs\Prepared::prepareForDispatch typed

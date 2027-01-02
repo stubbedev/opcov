@@ -4,14 +4,13 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 set script-interpreter := ["bash", "-euo", "pipefail"]
 
 php_config := env("PHP_CONFIG", "php-config")
-opcov_cli := justfile_directory() / "target/go/opcov"
 
 # List all recipes with their descriptions.
 default:
     @just --list
 
-# Run every release gate in order: fmt-check, lint, deny, shear, test, build, go-check, phpt.
-check: fmt-check lint deny shear test build go-check phpt
+# Run every release gate in order: fmt-check, lint, deny, shear, test, build, phpt.
+check: fmt-check lint deny shear test build phpt
 
 # Fail when any file is not formatted per nix/treefmt.nix.
 fmt-check:
@@ -98,20 +97,6 @@ dist extension version libc out:
 changelog version:
     @awk -v heading="## [{{ version }}]" 'index($0, "## ") == 1 { if (found) exit; found = index($0, heading) == 1; next } found && /^\[[^]]+\]: / { exit } found { print } END { if (!found) { print "changelog: CHANGELOG.md has no section " heading > "/dev/stderr"; exit 1 } }' CHANGELOG.md
 
-# Publish the opcov CLI at `binary` into `out` as the release asset for `platform` (`<arch>-<os>-<libc>`, the names opcov/phpunit downloads), after checking that it runs and reports `version`.
-[script]
-dist-cli binary version platform out:
-    case "{{ platform }}" in x86_64-linux-musl | arm64-linux-musl | arm64-darwin-bsdlibc) ;; *) echo "dist-cli: unknown platform '{{ platform }}'" >&2; exit 1 ;; esac
-    reported="$("{{ binary }}" --version)"
-    if [ "$reported" != "opcov {{ version }}" ]; then
-        echo "dist-cli: {{ binary }} reports '$reported', expected 'opcov {{ version }}'" >&2
-        exit 1
-    fi
-    asset="opcov-cli-v{{ version }}-{{ platform }}"
-    mkdir -p "{{ out }}"
-    install -m 0755 "{{ binary }}" "{{ out }}/$asset"
-    (cd "{{ out }}" && sha256sum "$asset" > "$asset.sha256")
-
 # Check the opcov/phpunit package: mago analysis, lint and format, then its unit and integration tests against the built extension.
 [script]
 php-check:
@@ -136,44 +121,6 @@ parity *args:
 bench *args:
     tools/measure/bench {{ args }}
 
-# Check the vendored Go modules, then vet, lint and test the Go packages.
-go-check: go-vendor-check go-vet go-lint go-test
-
-# Fail when vendor/ differs from the modules go.mod and go.sum name.
-[script]
-go-vendor-check:
-    expected="$(mktemp -d)"
-    trap 'rm -r "$expected"' EXIT
-    go mod vendor -o "$expected"
-    diff -r "$expected" vendor
-
-# Vet the Go packages.
-go-vet:
-    go vet ./...
-
-# Lint the Go packages with the rules in .golangci.yml.
-go-lint:
-    golangci-lint run ./...
-
-# Run the Go tests.
-go-test:
-    go test ./...
-
-# Run the Go tests with a temporary directory reached through a symlink, as on macOS, where /tmp and /var are links. It sits in /tmp, since a longer TMPDIR leaves no room for a server's socket path.
-[script]
-go-test-symlinked:
-    work="$(mktemp -d /tmp/opcov.XXXXXX)"
-    trap 'rm -r "$work"' EXIT
-    mkdir "$work/real"
-    ln -s real "$work/link"
-    TMPDIR="$work/link" go test ./...
-
 # Print the version every opcov artifact carries: the workspace version in Cargo.toml.
 version:
     @awk -F '"' '/^\[/ { section = $0 } section == "[workspace.package]" && $1 == "version = " { print $2; found = 1 } END { if (!found) { print "version: Cargo.toml has no [workspace.package] version" > "/dev/stderr"; exit 1 } }' Cargo.toml
-
-# Build the opcov CLI into `out` as a static binary, stamped with `just version`.
-[script]
-go-build out=opcov_cli:
-    version="$(just version)"
-    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "{{ out }}" ./cmd/opcov

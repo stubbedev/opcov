@@ -1,4 +1,0 @@
-{"targets": ["method Illuminate\\Cache\\CacheManager::getConfig"], "within": ["app", "database", "routes", "tests"]}
--- want --
-app/Providers/AppServiceProvider.php:34 method Illuminate\Cache\CacheManager::getConfig typed
--- tests --

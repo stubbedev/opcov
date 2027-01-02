@@ -1,6 +1,5 @@
 {
   crane,
-  devtools,
   rust-overlay,
 }: pkgs: let
   inherit (pkgs) lib;
@@ -98,31 +97,6 @@
             description = "${description} (PHP extension for PHP ${php.version}${lib.optionalString php.ztsSupport " ZTS"})";
           };
       });
-
-  inherit (devtools.packages.${hostPlatform.system}) go;
-
-  cli = pkgs.buildGoModule.override {inherit go;} {
-    pname = "opcov-cli";
-    inherit version;
-    src = lib.fileset.toSource {
-      root = ../.;
-      fileset =
-        lib.fileset.difference
-        (lib.fileset.unions [../go.mod ../go.sum ../vendor ../cmd ../internal])
-        (lib.fileset.fileFilter (file: lib.hasSuffix "_test.go" file.name) ../.);
-    };
-    vendorHash = null;
-    subPackages = ["cmd/opcov"];
-    env.CGO_ENABLED = "0";
-    ldflags = ["-s" "-w" "-X main.version=${version}"];
-    doCheck = false;
-    meta =
-      meta
-      // {
-        inherit description;
-        mainProgram = "opcov";
-      };
-  };
 in {
-  inherit cargoArtifacts cargoEnv cli commonArgs craneLib extension go phpEnv phptEnv repository rustToolchain sources version;
+  inherit cargoArtifacts cargoEnv commonArgs craneLib extension phpEnv phptEnv repository rustToolchain sources version;
 }

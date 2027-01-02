@@ -1,4 +1,0 @@
-{"targets": ["method App\\Broadcasting\\OrderChannel::join", "method App\\Broadcasting\\UnusedChannel::join"], "within": ["app/Uses", "routes"]}
--- want --
-app/Uses/Channels.php:12 method App\Broadcasting\OrderChannel::join typed
-routes/channels.php:6 method App\Broadcasting\OrderChannel::join typed

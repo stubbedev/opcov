@@ -1,4 +1,0 @@
-{"targets": ["method App\\Models\\Post::title"], "within": ["kit", "archive"]}
--- want --
-archive/views/entry.blade.php:1 method App\Models\Post::title unresolved_receiver
-kit/components/badge.blade.php:1 method App\Models\Post::title unresolved_receiver

@@ -1,3 +1,0 @@
-{"targets": ["method App\\Services\\BillingService::invoice"], "within": ["app/Uses/Resolutions.php"]}
--- want --
-app/Uses/Resolutions.php:70 method App\Services\BillingService::invoice typed

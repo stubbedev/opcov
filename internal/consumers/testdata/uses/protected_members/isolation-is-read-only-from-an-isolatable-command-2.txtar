@@ -1,3 +1,0 @@
-{"targets": ["property App\\Console\\Commands\\Report::isolated"], "within": ["app", "database", "routes", "tests"]}
--- want --
--- tests --

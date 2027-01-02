@@ -1,6 +1,0 @@
-error: unexpected argument '--format' found
-
-Usage: opcov convert [OPTIONS] --format <FORMAT> --output <OUT> <REPORT>
-
-For more information, try '--help'.
-

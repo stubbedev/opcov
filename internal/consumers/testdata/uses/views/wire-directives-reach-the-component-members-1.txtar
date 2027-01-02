@@ -1,4 +1,0 @@
-{"targets": ["method App\\Livewire\\Counter::increment"], "within": []}
--- want --
-resources/views/livewire/counter.blade.php:2 method App\Livewire\Counter::increment typed
-resources/views/profile.blade.php:10 method App\Livewire\Counter::increment unresolved_name

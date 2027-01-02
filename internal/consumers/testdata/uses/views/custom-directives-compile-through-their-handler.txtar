@@ -1,5 +1,0 @@
-{"targets": ["method App\\Support\\Money::format"], "within": []}
--- want --
-app/Support/Invoker.php:13 method App\Support\Money::format typed
-app/Support/Invoker.php:14 method App\Support\Money::format typed
-resources/views/profile.blade.php:7 method App\Support\Money::format typed

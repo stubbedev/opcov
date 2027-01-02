@@ -1,4 +1,0 @@
-{"targets": ["method App\\View\\Components\\Alert::render"], "within": []}
--- want --
-resources/views/profile.blade.php:5 method App\View\Components\Alert::render typed
-resources/views/stamped.blade.php:2 method App\View\Components\Alert::render typed

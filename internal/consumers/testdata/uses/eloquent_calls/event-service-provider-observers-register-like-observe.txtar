@@ -1,4 +1,0 @@
-{"targets": ["method App\\Observers\\CommentObserver::created", "method App\\Observers\\PostObserver::updated"], "within": ["app/Uses"]}
--- want --
-app/Uses/Lifecycle.php:16 method App\Observers\CommentObserver::created typed
-app/Uses/Lifecycle.php:16 method App\Observers\PostObserver::updated typed

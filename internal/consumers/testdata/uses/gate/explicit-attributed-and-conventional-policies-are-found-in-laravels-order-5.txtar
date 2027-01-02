@@ -1,3 +1,0 @@
-{"targets": ["method App\\Policies\\SongPolicy::export"], "within": ["app/Uses"]}
--- want --
-app/Uses/Checks.php:32 method App\Policies\SongPolicy::export typed

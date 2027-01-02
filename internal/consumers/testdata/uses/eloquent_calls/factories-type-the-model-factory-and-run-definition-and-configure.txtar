@@ -1,9 +1,0 @@
-{"targets": ["method Database\\Factories\\PostFactory::definition", "method Database\\Factories\\PostFactory::configure", "method Database\\Factories\\PostFactory::drafted"], "within": ["app/Uses"]}
--- want --
-app/Uses/Factories.php:11 method Database\Factories\PostFactory::configure typed
-app/Uses/Factories.php:11 method Database\Factories\PostFactory::definition typed
-app/Uses/Factories.php:11 method Database\Factories\PostFactory::drafted typed
-app/Uses/More.php:16 method Database\Factories\PostFactory::configure typed
-app/Uses/More.php:16 method Database\Factories\PostFactory::definition typed
-app/Uses/More.php:17 method Database\Factories\PostFactory::configure typed
-app/Uses/More.php:17 method Database\Factories\PostFactory::definition typed

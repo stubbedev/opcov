@@ -1,3 +1,0 @@
-{"targets": ["method App\\Support\\Money::stamp"], "within": []}
--- want --
-resources/views/stamped.blade.php:1 method App\Support\Money::stamp typed

@@ -1,4 +1,0 @@
-{"targets": ["method Illuminate\\View\\Compilers\\BladeCompiler::stripParentheses"], "within": ["app", "database", "routes", "tests"]}
--- want --
-app/Providers/AppServiceProvider.php:28 method Illuminate\View\Compilers\BladeCompiler::stripParentheses typed
--- tests --

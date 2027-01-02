@@ -1,8 +1,0 @@
-error: unexpected argument '--hel' found
-
-  tip: a similar argument exists: '--help'
-
-Usage: opcov merge --output <OUT> --help <INPUT>...
-
-For more information, try '--help'.
-

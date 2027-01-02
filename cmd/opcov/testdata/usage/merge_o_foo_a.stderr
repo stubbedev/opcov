@@ -1,8 +1,0 @@
-error: unexpected argument '--foo' found
-
-  tip: to pass '--foo' as a value, use '-- --foo'
-
-Usage: opcov merge --output <OUT> <INPUT>...
-
-For more information, try '--help'.
-

@@ -1,1 +1,0 @@
-<?php/** * Doc */class Cr{    // comment    public function a()    {        /* multi           line */        return 1;    }}

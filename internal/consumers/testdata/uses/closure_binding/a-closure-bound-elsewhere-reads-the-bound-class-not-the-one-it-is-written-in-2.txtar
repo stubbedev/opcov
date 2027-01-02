@@ -1,6 +1,0 @@
-{"targets": ["property App\\Providers\\AppServiceProvider::items"], "within": ["app", "database", "routes", "tests"]}
--- want --
-app/Providers/AppServiceProvider.php:31 property App\Providers\AppServiceProvider::items typed
-app/Providers/AppServiceProvider.php:37 property App\Providers\AppServiceProvider::items typed
-app/Providers/AppServiceProvider.php:61 property App\Providers\AppServiceProvider::items unresolved_receiver
--- tests --

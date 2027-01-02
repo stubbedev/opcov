@@ -1,3 +1,0 @@
-{"targets": ["method App\\Support\\StrMixin::slugish", "method App\\Support\\StrMixin::hidden"], "within": ["app/Uses/Calls.php"]}
--- want --
-app/Uses/Calls.php:21 method App\Support\StrMixin::slugish typed

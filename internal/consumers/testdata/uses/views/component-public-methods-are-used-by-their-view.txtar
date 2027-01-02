@@ -1,3 +1,0 @@
-{"targets": ["method App\\View\\Components\\Alert::isUrgent"], "within": []}
--- want --
-resources/views/components/alert.blade.php:2 method App\View\Components\Alert::isUrgent typed

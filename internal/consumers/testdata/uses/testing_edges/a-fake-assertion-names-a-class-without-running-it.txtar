@@ -1,3 +1,0 @@
-{"targets": ["method App\\Listeners\\SendShipmentNotice::handle", "method App\\Jobs\\ShipOrder::handle", "method App\\Mail\\ShipmentMail::content", "method App\\Notifications\\Shipped::toMail", "method App\\Notifications\\Shipped::via"], "within": ["tests/Feature/FakeTest.php"]}
--- want --
--- tests --

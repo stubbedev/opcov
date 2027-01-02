@@ -1,3 +1,0 @@
-{"targets": ["method App\\View\\Composers\\ProfileComposer::compose"], "within": []}
--- want --
-app/Http/Controllers/ProfileController.php:11 method App\View\Composers\ProfileComposer::compose typed

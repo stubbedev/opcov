@@ -1,3 +1,0 @@
-{"targets": ["view partials.post"], "within": []}
--- want --
-resources/views/profile.blade.php:11 view partials.post typed

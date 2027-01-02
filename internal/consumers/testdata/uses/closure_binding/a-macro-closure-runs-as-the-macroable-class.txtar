@@ -1,4 +1,0 @@
-{"targets": ["method Illuminate\\Support\\Collection::getArrayableItems"], "within": ["app", "database", "routes", "tests"]}
--- want --
-app/Providers/AppServiceProvider.php:24 method Illuminate\Support\Collection::getArrayableItems typed
--- tests --

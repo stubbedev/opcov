@@ -1,4 +1,0 @@
-{"targets": ["method App\\Http\\Resources\\ProfileResource::__construct"], "within": ["app"]}
--- want --
-app/Http/Controllers/Tables/TableController.php:68 method App\Http\Resources\ProfileResource::__construct typed
-app/Http/Controllers/Tables/TableController.php:105 method App\Http\Resources\ProfileResource::__construct typed

@@ -1,8 +1,0 @@
-error: unexpected argument '--formt' found
-
-  tip: a similar argument exists: '--format'
-
-Usage: opcov doctor --format <FORMAT>
-
-For more information, try '--help'.
-

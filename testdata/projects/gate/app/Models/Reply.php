@@ -1,7 +1,0 @@
-<?php
-
-namespace App\Models;
-
-class Reply extends Comment
-{
-}

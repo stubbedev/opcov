@@ -21,7 +21,6 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       rust-toolchain: ${{ steps.plan.outputs.rust-toolchain }}
-      go-version: ${{ steps.plan.outputs.go-version }}
       images: ${{ steps.plan.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,7 +99,6 @@ jobs:
     with:
       images: ${{ needs.plan.outputs.images }}
       rust-toolchain: ${{ needs.plan.outputs.rust-toolchain }}
-      go-version: ${{ needs.plan.outputs.go-version }}
 
   images:
     needs: [plan, nix, musl]
@@ -164,22 +162,15 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
-      - name: Verify every archive and CLI binary and collect the checksums
+      - name: Verify every archive and collect the checksums
         working-directory: dist
         run: |
-          for platform in x86_64-linux-musl arm64-linux-musl arm64-darwin-bsdlibc; do
-            test -f "opcov-cli-v${VERSION}-${platform}" || { echo "::error::no opcov CLI for $platform"; exit 1; }
-          done
           sha256sum --check --strict ./*.sha256
           cat ./*.sha256 > SHA256SUMS
           rm ./*.sha256
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            dist/*.tgz
-            dist/opcov-cli-*
+          subject-path: dist/*.tgz
       - uses: ./.github/actions/setup-nix
         with:
           xilo-token: ${{ secrets.XILO_TOKEN }}

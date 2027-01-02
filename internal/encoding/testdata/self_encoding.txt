@@ -1,5 +1,0 @@
-""
-"/srv/app/Foo.php"
-"ünïcode_fn"
-"App\\Foo::bar"
-"a:1-2#3"

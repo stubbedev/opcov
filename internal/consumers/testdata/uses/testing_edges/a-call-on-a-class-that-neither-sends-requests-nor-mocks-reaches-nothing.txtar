@@ -1,3 +1,0 @@
-{"targets": ["method App\\Http\\Controllers\\OrderController::index", "method App\\Services\\Ledger::record"], "within": ["app"]}
--- want --
--- tests --

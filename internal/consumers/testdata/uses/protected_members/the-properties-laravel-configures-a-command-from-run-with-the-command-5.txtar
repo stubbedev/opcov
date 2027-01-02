@@ -1,4 +1,0 @@
-{"targets": ["property App\\Console\\Commands\\Exclusive::name"], "within": ["app", "database", "routes", "tests"]}
--- want --
-routes/console.php:6 property App\Console\Commands\Exclusive::name typed
--- tests --

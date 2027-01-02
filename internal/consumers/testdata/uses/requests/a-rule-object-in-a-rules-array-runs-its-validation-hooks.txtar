@@ -1,6 +1,0 @@
-{"targets": ["method App\\Rules\\Uppercase::validate", "method App\\Rules\\Uppercase::setData", "method App\\Rules\\Uppercase::helper", "method App\\Rules\\Legacy::passes", "method App\\Rules\\Legacy::message"], "within": ["app"]}
--- want --
-app/Http/Requests/StoreUser.php:18 method App\Rules\Legacy::message typed
-app/Http/Requests/StoreUser.php:18 method App\Rules\Legacy::passes typed
-app/Http/Requests/StoreUser.php:18 method App\Rules\Uppercase::setData typed
-app/Http/Requests/StoreUser.php:18 method App\Rules\Uppercase::validate typed

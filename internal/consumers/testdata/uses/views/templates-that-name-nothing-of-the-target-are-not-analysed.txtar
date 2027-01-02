@@ -1,2 +1,0 @@
-{"targets": ["method App\\Support\\Invoker::run"]}
--- want --

@@ -1,4 +1,0 @@
-{"targets": ["method App\\Models\\Post::excerpt"], "within": []}
--- want --
-resources/views/components/alert.blade.php:3 method App\Models\Post::excerpt typed
-resources/views/livewire/counter.blade.php:6 method App\Models\Post::excerpt typed

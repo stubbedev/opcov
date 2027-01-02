@@ -1,5 +1,0 @@
-{"targets": ["method Illuminate\\Filesystem\\FilesystemAdapter::concatPathToUrl"], "within": ["app", "database", "routes", "tests"]}
--- want --
-app/Providers/AppServiceProvider.php:40 method Illuminate\Filesystem\FilesystemAdapter::concatPathToUrl unresolved_receiver
-app/Providers/AppServiceProvider.php:47 method Illuminate\Filesystem\FilesystemAdapter::concatPathToUrl typed
--- tests --

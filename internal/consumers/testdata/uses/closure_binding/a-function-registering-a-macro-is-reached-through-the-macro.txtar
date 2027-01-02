@@ -1,4 +1,0 @@
-{"targets": ["function register_macros"], "within": ["app", "database", "routes", "tests"]}
--- want --
-app/Uses/Macros.php:11 function register_macros typed
--- tests --

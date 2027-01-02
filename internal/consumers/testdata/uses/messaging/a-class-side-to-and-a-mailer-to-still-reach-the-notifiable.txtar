@@ -1,6 +1,0 @@
-{"targets": ["method App\\Models\\Subscriber::preferredLocale"], "within": ["app/Uses"]}
--- want --
-app/Uses/Calls.php:13 method App\Models\Subscriber::preferredLocale typed
-app/Uses/Calls.php:14 method App\Models\Subscriber::preferredLocale typed
-app/Uses/Calls.php:15 method App\Models\Subscriber::preferredLocale unresolved_receiver
-app/Uses/Calls.php:16 method App\Models\Subscriber::preferredLocale unresolved_receiver

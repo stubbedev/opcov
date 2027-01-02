@@ -1,5 +1,0 @@
-{"targets": ["property App\\Console\\Commands\\Report::help"], "within": ["app", "database", "routes", "tests"]}
--- want --
-routes/console.php:5 property App\Console\Commands\Report::help typed
-tests/Feature/ReportTest.php:11 property App\Console\Commands\Report::help typed
--- tests --

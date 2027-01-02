@@ -1,3 +1,0 @@
-{"targets": ["method App\\Data\\UserData::collectUsers"], "within": ["app", "routes"]}
--- want --
-app/Uses/Data.php:46 method App\Data\UserData::collectUsers typed

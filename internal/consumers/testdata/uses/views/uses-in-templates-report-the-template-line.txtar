@@ -1,3 +1,0 @@
-{"targets": ["method App\\Models\\Post::title"], "within": ["modules"]}
--- want --
-modules/shop/views/cart.blade.php:2 method App\Models\Post::title unresolved_receiver

@@ -1,4 +1,0 @@
-{"targets": ["property App\\Console\\Commands\\Report::signature"], "within": ["app", "database", "routes", "tests"]}
--- want --
-routes/console.php:5 property App\Console\Commands\Report::signature typed
--- tests --

@@ -1,3 +1,0 @@
-{"targets": ["method App\\Services\\Ledger::record"], "within": ["routes/web.php"]}
--- want --
-routes/web.php:9 method App\Services\Ledger::record typed

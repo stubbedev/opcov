@@ -1,6 +1,0 @@
-{"targets": ["method App\\Models\\Task::owner", "method Illuminate\\Database\\Eloquent\\Model::update"], "within": ["app/Models"]}
--- want --
-app/Models/Concerns/Tracked.php:10 method Illuminate\Database\Eloquent\Model::update via App\Models\Task typed
-app/Models/Task.php:15 method App\Models\Task::owner typed
-app/Models/Task.php:17 method App\Models\Task::owner typed
-app/Models/Task.php:19 method App\Models\Task::owner unresolved_receiver

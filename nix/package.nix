@@ -4,9 +4,8 @@
   ...
 }: {
   flake.overlays.default = final: _: let
-    opcov = import ./build.nix {inherit (inputs) crane devtools rust-overlay;} final;
+    opcov = import ./build.nix {inherit (inputs) crane rust-overlay;} final;
   in {
-    opcov-cli = opcov.cli;
     mkOpcovExtension = php: opcov.extension php [];
   };
 
@@ -133,17 +132,6 @@
         just dist opcov.so ${version} ${libc} "$out"
       '';
 
-    cliDist =
-      pkgs.runCommand "opcov-cli-dist-${version}" {
-        nativeBuildInputs = [pkgs.just pkgs.cctools pkgs.darwin.sigtool];
-      } ''
-        cp -r --no-preserve=mode ${suite} source
-        cd source
-        install -m 0755 ${lib.getExe opcov.cli} opcov
-        ${darwinRelink "opcov"}
-        just dist-cli ./opcov ${version} arm64-darwin-bsdlibc "$out"
-      '';
-
     dockerImage = php: base: let
       tag = "${version}-php${lib.versions.majorMinor php.version}${lib.optionalString php.ztsSupport "-zts"}";
       root =
@@ -219,13 +207,10 @@
   in {
     packages =
       {
-        default = opcov.cli;
-        opcov-cli = opcov.cli;
+        default = extension phpShell [];
         release = pkgs.symlinkJoin {
           name = "opcov-release-${version}";
-          paths =
-            lib.attrValues (lib.mapAttrs dist phpBuilds)
-            ++ lib.optional (hostPlatform.isDarwin && hostPlatform.isAarch64) cliDist;
+          paths = lib.attrValues (lib.mapAttrs dist phpBuilds);
         };
       }
       // lib.mapAttrs' (name: php: lib.nameValuePair "opcov-${name}" (extension php [])) phpBuilds
@@ -241,7 +226,6 @@
           alpine = "php:${base}-alpine";
         })
         phpOfficialImages;
-      goVersion = opcov.go.version;
       rustupToolchain = lib.head (builtins.match "[0-9.]+-(nightly-[0-9]{4}-[0-9]{2}-[0-9]{2})" opcov.rustToolchain.version);
       phptForPhpSrc = src: let
         phptUnreleased = name: php: phptWith {OPCOV_ALLOW_UNRELEASED_PHP = "1";} name php true;
@@ -252,13 +236,10 @@
     };
 
     checks =
-      (
-        if fullSuite
-        then staticChecks // phptChecks (phpBuilds // phpVmBuilds)
-        else if hostPlatform.isLinux
-        then staticChecks // phptChecks {inherit (phpBuilds) php85 php86-zts;}
-        else phptChecks {inherit (phpBuilds) php85;}
-      )
-      // lib.optionalAttrs (hostPlatform.isDarwin && hostPlatform.isAarch64) {cli-dist = cliDist;};
+      if fullSuite
+      then staticChecks // phptChecks (phpBuilds // phpVmBuilds)
+      else if hostPlatform.isLinux
+      then staticChecks // phptChecks {inherit (phpBuilds) php85 php86-zts;}
+      else phptChecks {inherit (phpBuilds) php85;};
   };
 }

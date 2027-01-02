@@ -1,4 +1,0 @@
-{"targets": ["method App\\Policies\\PostPolicy::view", "method App\\Policies\\PostPolicy::update", "method App\\Policies\\PostPolicy::delete", "method App\\Policies\\PostPolicy::before"], "within": ["app/Http/Controllers/ConstructedController.php"]}
--- want --
-app/Http/Controllers/ConstructedController.php:12 method App\Policies\PostPolicy::before typed
-app/Http/Controllers/ConstructedController.php:12 method App\Policies\PostPolicy::view typed

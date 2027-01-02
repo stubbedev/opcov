@@ -1,7 +1,0 @@
-{"targets": ["method App\\Http\\Controllers\\OrderController::index", "method App\\Http\\Controllers\\OrderController::store", "method App\\Http\\Controllers\\OrderController::show", "method App\\Http\\Controllers\\OrderController::create"], "within": ["tests/Feature/PestOrderTest.php"]}
--- want --
-tests/Feature/PestOrderTest.php:7 method App\Http\Controllers\OrderController::index typed
-tests/Feature/PestOrderTest.php:11 method App\Http\Controllers\OrderController::store typed
-tests/Feature/PestOrderTest.php:16 method App\Http\Controllers\OrderController::show typed
-tests/Feature/PestOrderTest.php:17 method App\Http\Controllers\OrderController::create typed
--- tests --

@@ -1,7 +1,0 @@
-error: invalid value 'lcov=x' for '--format <FORMAT>'
-  [possible values: clover, cobertura, lcov, html, text, crap4j, openclover, phpunit-xml, jsonl, php, php-12]
-
-  tip: a similar value exists: 'lcov'
-
-For more information, try '--help'.
-

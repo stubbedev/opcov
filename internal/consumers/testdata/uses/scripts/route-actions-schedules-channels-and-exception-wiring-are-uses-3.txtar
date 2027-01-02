@@ -1,3 +1,0 @@
-{"targets": ["method App\\Console\\Reporter::send"], "within": []}
--- want --
-routes/console.php:6 method App\Console\Reporter::send typed

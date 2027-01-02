@@ -1,3 +1,0 @@
-{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins"], "depth": 2}
--- want --
-consumer 1 app/Logins/GoogleController.php:12-15 method App\Logins\GoogleController::validateProviderLogin typed uses method App\Logins\GoogleLoginService::handleLogin

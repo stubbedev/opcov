@@ -1,3 +1,0 @@
-{"targets": ["method App\\Livewire\\Ticker::ping"], "within": ["app/Livewire/Search.php"]}
--- want --
-app/Livewire/Search.php:13 method App\Livewire\Ticker::ping by_name

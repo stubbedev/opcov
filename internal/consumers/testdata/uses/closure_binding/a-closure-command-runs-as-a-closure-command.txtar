@@ -1,4 +1,0 @@
-{"targets": ["method Illuminate\\Console\\Command::line"], "within": ["app", "database", "routes", "tests"]}
--- want --
-routes/console.php:6 method Illuminate\Console\Command::line typed
--- tests --

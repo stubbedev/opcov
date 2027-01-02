@@ -1,4 +1,0 @@
-{"targets": ["method App\\Policies\\LedgerPolicy::update"], "within": ["app/Http/Controllers/LedgerController.php"]}
--- want --
-app/Http/Controllers/LedgerController.php:14 method App\Policies\LedgerPolicy::update typed
-app/Http/Controllers/LedgerController.php:15 method App\Policies\LedgerPolicy::update typed

@@ -1,6 +1,7 @@
 {inputs, ...}: {
   perSystem = {
     config,
+    inputs',
     lib,
     opcov,
     phpAsan,
@@ -41,9 +42,7 @@
             git
             gh
             mago
-            opcov.go
-            gopls
-            golangci-lint
+            inputs'.devtools.packages.go
             rustPlatform.bindgenHook
           ]
           ++ packages;

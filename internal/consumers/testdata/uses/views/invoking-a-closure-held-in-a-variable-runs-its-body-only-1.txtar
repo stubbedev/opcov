@@ -1,2 +1,0 @@
-{"targets": ["method App\\Models\\Post::excerpt"], "within": ["app/Support/Invoker.php", "resources/views/profile.blade.php"]}
--- want --

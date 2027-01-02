@@ -8,11 +8,9 @@
   }: {
     treefmt = {
       projectRootFile = "flake.nix";
-      settings.excludes = ["vendor/**"];
       programs = {
         actionlint.enable = true;
         alejandra.enable = true;
-        gofmt.enable = true;
         just.enable = true;
         rustfmt = {
           enable = true;

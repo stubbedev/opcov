@@ -1,3 +1,0 @@
-{"targets": ["method App\\Events\\Pinged::uniqueId", "method App\\Events\\Ponged::uniqueId"], "within": ["app/Uses"]}
--- want --
-app/Uses/Dispatches.php:39 method App\Events\Pinged::uniqueId typed

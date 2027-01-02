@@ -1,3 +1,0 @@
-{"targets": ["method App\\Services\\Ledger::failure"], "within": []}
--- want --
-bootstrap/app.php:40 method App\Services\Ledger::failure typed

@@ -1,6 +1,0 @@
-{"targets": ["method Tests\\TestCase::signIn"], "within": ["app", "database", "routes", "tests"]}
--- want --
-tests/Feature/ExampleTest.php:4 method Tests\TestCase::signIn typed
-tests/Feature/ExampleTest.php:12 method Tests\TestCase::signIn typed
-tests/Feature/ExampleTest.php:15 method Tests\TestCase::signIn typed
--- tests --
