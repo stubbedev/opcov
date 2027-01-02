@@ -13,18 +13,18 @@ environment="$cache/env-$php_attribute"
 
 nix build --impure --file "$root/tools/measure/env.nix" --argstr php "$php_attribute" --out-link "$environment"
 
-if [[ -n "${OPCOV_EXTENSION:-}" && -n "${OPCOV_CLI:-}" ]]; then
+if [[ -n "${OPCOV_EXTENSION:-}" && -n "${PHPELT:-}" ]]; then
     extension="$OPCOV_EXTENSION"
-    cli="$OPCOV_CLI"
+    phpelt="$PHPELT"
 else
     target="$cache/cargo-$php_attribute"
     nix develop "$root" --command env PHP_CONFIG="$environment/bin/php-config" CARGO_TARGET_DIR="$target" \
         cargo build --locked --release --package opcov-ext
     extension="$target/release/libopcov_ext.so"
-    cli="$cache/opcov"
-    nix develop "$root" --command just --justfile "$root/justfile" go-build "$cli"
+    phpelt="$cache/phpelt"
+    nix develop "$root" --command bash -c 'go build -C "$PHPELT_SOURCE" -o "$1" .' build "$phpelt"
 fi
 
 command="$1"
 shift
-exec "$environment/bin/php" "$root/tools/measure/gate/php/main.php" "$command" --env "$environment" --opcov "$extension" --cli "$cli" "$@"
+exec "$environment/bin/php" "$root/tools/measure/gate/php/main.php" "$command" --env "$environment" --opcov "$extension" --phpelt "$phpelt" "$@"

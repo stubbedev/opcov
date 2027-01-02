@@ -48,7 +48,7 @@ final readonly class GateReport
         $markdown .= sprintf("\nXdebug path coverage takes %.1fx as long as opcov.\n\n", $this->median(Step::Xdebug)->median / $this->median(Step::Opcov)->median);
         $gates = array_map(static fn (array $seconds): Stats => Stats::of($seconds), $this->timings['gate_seconds']);
         $markdown .= sprintf(
-            "Evaluating the gate from the finished coverage (median): `opcov gate` %.3f s, the Xdebug reference gate %.3f s (loading the `.cov` file).\n\n",
+            "Evaluating the gate from the finished coverage (median): `phpelt coverage gate` %.3f s, the Xdebug reference gate %.3f s (loading the `.cov` file).\n\n",
             $gates['opcov']->median,
             $gates['xdebug']->median,
         );

@@ -76,7 +76,7 @@ final readonly class Comparison
     private static function function(string $file, string $key, array $o, array $x, array $reportOutcomes): array
     {
         $finding = static fn (Category $category, int $line, string $detail = ''): Finding => new Finding($category, $file, $key, $line, $detail);
-        $opcovUncovered = array_fill_keys($o['uncovered_lines'], true);
+        $opcovUncovered = array_fill_keys($o['uncoveredLines'], true);
         $opcovExecutable = array_fill_keys(array_column($o['lines'], 'line'), true);
         $xdebugUncovered = array_fill_keys($x['uncovered_lines'], true);
         $xdebugExecutable = array_fill_keys($x['executable_lines'], true);
@@ -96,7 +96,7 @@ final readonly class Comparison
         }
         $fallback = self::framelessFallbackOutcomes($reportOutcomes, $opcovUncovered);
         $unseenAt = [];
-        foreach ($o['unseen_outcomes'] as $outcome) {
+        foreach ($o['unseenOutcomes'] as $outcome) {
             if (!isset($fallback[$outcome['id']])) {
                 $unseenAt[$outcome['line']][] = self::kind($outcome['kind']);
             }
@@ -132,7 +132,7 @@ final readonly class Comparison
                 $edgeOnly[$decision['line']] = true;
             }
         }
-        foreach ($o['unseen_outcomes'] as $outcome) {
+        foreach ($o['unseenOutcomes'] as $outcome) {
             $kind = self::kind($outcome['kind']);
             $line = $outcome['line'];
             $findings[] = match (true) {
@@ -144,10 +144,10 @@ final readonly class Comparison
                 default => $finding(Category::OutcomeUnclassified, $line, $kind),
             };
         }
-        foreach ($o['loops_never_zero'] as $loop) {
+        foreach ($o['loopsNeverZero'] as $loop) {
             $findings[] = $finding(Category::LoopZero, $loop['line'], $loop['kind']);
         }
-        foreach ($o['loops_never_twice'] as $loop) {
+        foreach ($o['loopsNeverTwice'] as $loop) {
             $findings[] = $finding(Category::LoopSecond, $loop['line'], $loop['kind']);
         }
         return $findings;

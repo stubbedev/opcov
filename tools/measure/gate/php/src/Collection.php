@@ -20,7 +20,7 @@ final readonly class Collection
     public function __construct(
         private Toolchain $toolchain,
         private Branch $branch,
-        private string $cli,
+        private string $phpelt,
         private int $rounds,
         private int $budgetSeconds,
     ) {
@@ -30,7 +30,7 @@ final readonly class Collection
     {
         $machine = Machine::describe();
         $commit = Provenance::opcovCommit($this->toolchain);
-        $workspace = Workspace::prepare($this->branch, $this->toolchain);
+        $workspace = Workspace::open($this->branch, $this->toolchain);
         $diff = $this->branch->diff($this->toolchain);
         $rounds = [];
         $tests = null;
@@ -41,7 +41,7 @@ final readonly class Collection
                 if ($output !== null && is_file($output) && !unlink($output)) {
                     throw new \RuntimeException("cannot remove the stale output $output");
                 }
-                $result = $this->run($step->command($this->toolchain, $workspace), $step->environment($this->toolchain, $workspace), $workspace->project, $workspace->log("{$step->value}-$round"), "the test suite under {$step->value}", self::ACCEPTED_TEST_EXITS);
+                $result = $this->run($step->command($this->toolchain, $workspace, $this->phpelt), $step->environment($this->toolchain, $workspace), $workspace->project, $workspace->log("{$step->value}-$round"), "the test suite under {$step->value}", self::ACCEPTED_TEST_EXITS);
                 if ($output !== null && !is_file($output)) {
                     throw new \RuntimeException("the test suite under {$step->value} wrote no $output; log: $result->log");
                 }
@@ -56,7 +56,7 @@ final readonly class Collection
         $gates = [];
         for ($round = 1; $round <= $this->rounds; $round++) {
             fwrite(STDERR, "gate: evaluation round $round/$this->rounds\n");
-            $gates['opcov'][] = $this->run([$this->cli, 'gate', '--report', $workspace->opcovReport(), '--diff', $diff, '--format', 'json'], [], $workspace->project, $workspace->opcovGate(), 'opcov gate', self::ACCEPTED_GATE_EXITS)->seconds;
+            $gates['opcov'][] = $this->run([$this->phpelt, 'coverage', 'gate', '--depth', '0', '--report', $workspace->opcovReport(), '--diff', $diff, '--format', 'json'], [], $workspace->project, $workspace->log('opcov-gate'), 'phpelt coverage gate', self::ACCEPTED_GATE_EXITS, $workspace->opcovGate())->seconds;
             $gates['xdebug'][] = $this->run([$this->toolchain->php(), '-d', 'memory_limit=-1', dirname(__DIR__) . '/reference.php', $workspace->project, $workspace->xdebugCoverage(), $diff, $workspace->referenceGate()], [], $workspace->project, $workspace->log('reference-gate'), 'the Xdebug reference gate', [0])->seconds;
         }
         Json::write($workspace->timings(), [
@@ -73,9 +73,9 @@ final readonly class Collection
      * @param array<string, string> $environment
      * @param list<int> $accepted
      */
-    private function run(array $command, array $environment, string $cwd, string $log, string $what, array $accepted): ProcessResult
+    private function run(array $command, array $environment, string $cwd, string $log, string $what, array $accepted, ?string $output = null): ProcessResult
     {
-        $result = Process::run($this->toolchain, $command, $environment, $cwd, $log, $this->budgetSeconds);
+        $result = Process::run($this->toolchain, $command, $environment, $cwd, $log, $this->budgetSeconds, output: $output);
         if ($result->timedOut()) {
             throw new BudgetExceeded("$what exceeded its budget of {$this->budgetSeconds}s; log: $log");
         }

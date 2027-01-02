@@ -21,14 +21,15 @@ final class GateCli
             if (getenv(Config::VARIABLE) !== false) {
                 throw new \LogicException(Config::VARIABLE . ' is set: tools/measure/gate is running inside a measured child and refuses to recurse');
             }
-            $arguments = Arguments::parse($argv, ['--env', '--opcov', '--cli', '--rounds', '--budget'], ['--write-docs']);
+            $command = $argv[0] ?? throw new \InvalidArgumentException('missing command; expected collect or compare');
+            $arguments = Arguments::parse($argv, ['--env', '--opcov', '--phpelt', '--rounds', '--budget'], ['--write-docs']);
             $root = dirname(__DIR__, 5);
             $toolchain = Toolchain::open($arguments->required('--env'), $arguments->required('--opcov'), $root);
             $branch = Branch::load($root);
-            return match ($arguments->command) {
+            return match ($command) {
                 'collect' => self::collect($arguments, $toolchain, $branch),
                 'compare' => self::compare($arguments, $toolchain, $branch),
-                default => throw new \InvalidArgumentException("unknown command {$arguments->command}; expected collect or compare"),
+                default => throw new \InvalidArgumentException("unknown command $command; expected collect or compare"),
             };
         } catch (\Throwable $e) {
             $message = $e->getMessage();
@@ -42,11 +43,11 @@ final class GateCli
 
     private static function collect(Arguments $arguments, Toolchain $toolchain, Branch $branch): int
     {
-        $cli = realpath($arguments->required('--cli'));
-        if ($cli === false || !is_executable($cli)) {
-            throw new \InvalidArgumentException("the opcov command-line tool {$arguments->required('--cli')} is not an executable file");
+        $phpelt = realpath($arguments->required('--phpelt'));
+        if ($phpelt === false || !is_executable($phpelt)) {
+            throw new \InvalidArgumentException("phpelt at {$arguments->required('--phpelt')} is not an executable file");
         }
-        (new Collection($toolchain, $branch, $cli, $arguments->positiveInt('--rounds', 3), $arguments->positiveInt('--budget', 3600)))->execute();
+        (new Collection($toolchain, $branch, $phpelt, $arguments->positiveInt('--rounds', 3), $arguments->positiveInt('--budget', 3600)))->execute();
         return Cli::PASSED;
     }
 

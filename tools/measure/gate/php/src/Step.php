@@ -20,12 +20,12 @@ enum Step: string
         return match ($this) {
             self::None => 'no coverage',
             self::Xdebug => 'Xdebug path coverage, php-code-coverage `--coverage-php --path-coverage`',
-            self::Opcov => 'opcov, `opcov-phpunit` launcher and `OpCov\PHPUnit\Extension`',
+            self::Opcov => 'opcov, `phpelt coverage run`',
         };
     }
 
     /** @return list<string> */
-    public function command(Toolchain $toolchain, Workspace $workspace): array
+    public function command(Toolchain $toolchain, Workspace $workspace, string $phpelt): array
     {
         $phpunit = [$workspace->runner(), '--do-not-cache-result', '--colors=never'];
         $common = ['-d', 'opcache.enable_cli=0', '-d', 'memory_limit=-1'];
@@ -39,13 +39,13 @@ enum Step: string
                 '--path-coverage',
             ],
             self::Opcov => [
-                $toolchain->php(),
-                "$toolchain->root/php/phpunit/bin/opcov-phpunit",
+                $phpelt, 'coverage', 'run',
+                '--output', $workspace->opcovReport(),
                 '-d', "extension=$toolchain->opcov",
-                '-d', 'auto_prepend_file=' . dirname(__DIR__) . '/package-autoload.php',
                 ...$common,
+                '--',
+                $toolchain->php(),
                 ...$phpunit,
-                '--configuration', $workspace->opcovConfiguration(),
             ],
         };
     }

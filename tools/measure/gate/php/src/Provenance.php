@@ -9,7 +9,7 @@ use Opcov\Measure\Toolchain;
 
 final class Provenance
 {
-    private const array SOURCES = ['Cargo.lock', 'Cargo.toml', 'cmd', 'crates', 'go.mod', 'go.sum', 'internal'];
+    private const array SOURCES = ['Cargo.lock', 'Cargo.toml', 'crates', 'flake.lock'];
 
     public static function opcovCommit(Toolchain $toolchain): string
     {

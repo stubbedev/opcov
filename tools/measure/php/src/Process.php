@@ -14,8 +14,9 @@ final readonly class Process
      * @param list<string> $command
      * @param array<string, string> $environment
      * @param list<string> $monitor a command prefix that runs GNU time and the command under it (perf stat)
+     * @param ?string $output the file for standard output, which goes to $log with standard error when null
      */
-    public static function run(Toolchain $toolchain, array $command, array $environment, string $cwd, string $log, int $budgetSeconds, array $monitor = []): ProcessResult
+    public static function run(Toolchain $toolchain, array $command, array $environment, string $cwd, string $log, int $budgetSeconds, array $monitor = [], ?string $output = null): ProcessResult
     {
         $rss = "$log.time";
         $wrapped = [
@@ -28,7 +29,7 @@ final readonly class Process
         $started = hrtime(true);
         $process = proc_open(
             $wrapped,
-            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'w'], 2 => ['redirect', 1]],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output ?? $log, 'w'], 2 => $output === null ? ['redirect', 1] : ['file', $log, 'w']],
             $pipes,
             $cwd,
             $environment + self::cleanEnvironment(),
