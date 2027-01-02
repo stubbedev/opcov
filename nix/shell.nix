@@ -41,7 +41,6 @@
             jq
             git
             gh
-            mago
             inputs'.devtools.packages.go
             rustPlatform.bindgenHook
           ]
