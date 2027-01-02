@@ -3,9 +3,14 @@
 Opcode-level line, branch-outcome and loop coverage for PHP, with per-test
 attribution, as a PHP extension written in Rust.
 
+This repository is the extension and the format of the report it writes.
+[phpelt](https://github.com/stubbedev/phpelt) is the command that runs tests
+with it and reads its reports: it merges and converts them, gates a change and
+chooses the tests a change can reach.
+
 [![CI](https://github.com/stubbedev/opcov/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/stubbedev/opcov/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/stubbedev/opcov)](https://github.com/stubbedev/opcov/releases)
-[![Packagist](https://img.shields.io/packagist/v/opcov/phpunit?label=opcov%2Fphpunit)](https://packagist.org/packages/opcov/phpunit)
+[![Packagist](https://img.shields.io/packagist/v/opcov/opcov?label=opcov%2Fopcov)](https://packagist.org/packages/opcov/opcov)
 [![License](https://img.shields.io/github/license/stubbedev/opcov)](LICENSE)
 
 ## What it measures
@@ -18,9 +23,6 @@ attribution, as a PHP extension written in Rust.
 - **Loops** that never ran zero times and loops that never ran two or more
   times in one activation.
 - **Which tests** hit each line, outcome and loop finding.
-- **What a change reaches**: the code that uses the changed members, found
-  in process, including the code a framework calls (queued jobs,
-  event subscribers, model events, console commands).
 
 opcov never rewrites source. It builds the engine's control-flow graph of
 every selected function and puts fire-once probes on the opcodes that start a
@@ -72,87 +74,46 @@ and arm64; macOS arm64. Release archives with checksums and attestations, and
 every other channel, are in [install.md](docs/install.md). Loading the
 extension changes nothing until `opcov.enabled=1`.
 
-## Quick start: PHPUnit 12/13 and Pest
+## Run tests with it
+
+`phpelt coverage run` starts the command after `--` with the extension switched
+on for every PHP process of it, paratest workers included, and writes one
+report. The project needs no package and no change to `phpunit.xml`:
 
 ```sh
-composer require --dev opcov/phpunit
+go install github.com/stubbedev/phpelt@latest
+phpelt coverage run -o build/opcov.json -- vendor/bin/phpunit
+phpelt coverage run -o build/opcov.json -- vendor/bin/pest --parallel
+phpelt coverage convert -f clover -o clover.xml build/opcov.json
+git diff -U0 origin/main... | phpelt coverage gate --report build/opcov.json --diff -
 ```
 
-Register the extension in `phpunit.xml` (Pest reads the same file):
+`phpelt coverage check` checks the change since the last check in one command.
+phpelt's [README](https://github.com/stubbedev/phpelt#readme) and
+`phpelt coverage --help` describe every command.
 
-```xml
-<phpunit bootstrap="vendor/autoload.php">
-    <source>
-        <include>
-            <directory>src</directory>
-        </include>
-    </source>
-    <extensions>
-        <bootstrap class="OpCov\PHPUnit\Extension">
-            <parameter name="output" value="build/opcov.json"/>
-        </bootstrap>
-    </extensions>
-</phpunit>
-```
+Without phpelt, a script collects through the `\opcov\` functions and the
+`opcov.*` INI settings ([configuration.md](docs/configuration.md)).
 
-Run the tests through the launcher, which turns `<source>` into opcov's INI
-settings for every PHP process of the run, paratest workers included:
+## Coming from the `opcov` command or `opcov/phpunit`
 
-```sh
-vendor/bin/opcov-phpunit vendor/bin/phpunit
-vendor/bin/opcov-phpunit vendor/bin/pest --parallel
-```
+Both ended with version 0.8.4, whose
+[documentation](https://github.com/stubbedev/opcov/tree/v0.8.4/docs) stays at
+its tag. phpelt takes their place:
 
-Convert the report for other tools, or gate the changed code of a branch:
+| Until 0.8.4 | Now |
+|---|---|
+| `opcov-phpunit <command>`, `OpCov\PHPUnit\Extension` in `phpunit.xml` | `phpelt coverage run -- <command>` |
+| `opcov merge`, `convert`, `gate`, `impact`, `stitch`, `check`, `doctor` | `phpelt coverage merge`, `convert`, `gate`, `impact`, `stitch`, `check`, `doctor` |
+| `opcov-cov` | `phpelt coverage convert -f php` or `-f php-12` |
+| `opcov consumers` | `phpelt uses` |
+| `opcov graph` | `phpelt graph` |
+| `opcov serve` | no process to keep running: each command reads what the last one kept on disk; editors use `phpelt lsp` |
+| `OpCov\PHPUnit\Driver` | none: `phpelt coverage run`, then `phpelt coverage convert` |
 
-```sh
-opcov convert build/opcov.json --format lcov -o coverage.lcov
-opcov convert build/opcov.json --format clover -o clover.xml
-git diff -U0 origin/main... | opcov gate --report build/opcov.json --diff -
-```
-
-`opcov gate` reports uncovered lines, unseen outcomes and loops never run zero
-or two or more times in the functions the diff touches. `opcov impact`
-chooses the tests a change can reach from a baseline report, so the gate needs
-a run of those tests only ([gate.md](docs/gate.md#running-only-the-tests-the-change-can-reach)), and
-`opcov stitch` lays that run over the baseline for a report of the whole
-branch. The PHPUnit 13.3
-coverage driver, `.cov` conversion and `opcov merge`/`doctor` are in
-[phpunit.md](docs/phpunit.md) and [cli.md](docs/cli.md).
-
-## Check every change
-
-`opcov check` checks the change since the last check in one command,
-without git, which makes it fit an editor or agent hook:
-
-```sh
-opcov check --report build/opcov.json -- vendor/bin/opcov-phpunit vendor/bin/phpunit
-```
-
-It diffs the project's PHP files against its snapshot of the last check,
-finds the changed members and the code that uses them, runs only the tests
-that reach the change, stitches that run into the report so it stays the
-report of the whole suite, and gates the changed functions and their
-consumers. A check with no change returns at once.
-
-Without the extension, leave out `--report`: `opcov check` then lists git's
-change since `HEAD` and its consumers, runs every test, and exits 1 to say
-that coverage was not checked.
-
-The consumer search runs in [`opcov serve`](docs/cli.md#opcov-serve), a
-warm index of the project that follows edits; `opcov check` starts it when
-none runs. On a large Laravel application a depth-2 search answers in
-20–40 ms instead of 5–7 s, and a body edit is applied in about 22 ms.
-`opcov consumers` runs the search on its own:
-
-```sh
-git diff -U0 | opcov consumers --diff - --depth 2
-opcov consumers --target 'method App\Actions\Publish::handle'
-```
-
-Laravel's runtime types (model builders and static forwarding, scopes,
-relations, facades, aliases) are declared to the analyzer, so chained calls
-stay typed. See [cli.md](docs/cli.md#opcov-check).
+Options and the JSON of the commands differ; `--help` lists them. The report
+is the same, `opcov-report/2`. `phpelt coverage run`
+starts the PHP itself: for tests in a container, run phpelt in the container.
 
 ## Comparison
 
@@ -163,7 +124,6 @@ stay typed. See [cli.md](docs/cli.md#opcov-check).
 | Both sides of `??`, `?:`, `?->` | yes | no | no | no |
 | Loops run zero / two or more times | yes | no | no | no |
 | Own report with per-test attribution | yes | no (via php-code-coverage) | no (via php-code-coverage) | no |
-| Tests a change reaches, consumers of changed code | yes | no | no | no |
 | Carbon suite overhead (instructions) | 1.10x | 2.37x | 22.09x lines; branch timed out | 1.02x |
 
 opcov builds on turbocov's probe mechanism. Every difference from Xdebug and
@@ -175,9 +135,8 @@ PCOV is listed in [branch-semantics.md](docs/branch-semantics.md).
 
 - [install.md](docs/install.md): every install channel and platform requirement
 - [configuration.md](docs/configuration.md): INI settings and the `\opcov\` API
-- [phpunit.md](docs/phpunit.md): PHPUnit, Pest, paratest and the 13.3 driver
-- [cli.md](docs/cli.md): `opcov merge`, `convert`, `gate`, `impact`, `stitch`, `consumers`, `graph`, `serve`, `check`, `doctor`
-- [gate.md](docs/gate.md): gating changed code in CI
+- [report-schema.md](docs/report-schema.md): the report, its version policy and how reports merge
+- [gate.md](docs/gate.md): gating a change, compared with an Xdebug-based gate
 - [troubleshooting.md](docs/troubleshooting.md): every refusal message and its fix
 - [support.md](docs/support.md): versioning and supported PHP versions
 - [CHANGELOG.md](CHANGELOG.md): release notes
@@ -191,8 +150,8 @@ nix develop
 just check
 ```
 
-`just check` runs formatting, lints, dependency checks, the Rust and Go tests,
-the build and the `.phpt` suite. Dev shells per PHP version, sanitizers, the
+`just check` runs formatting, lints, dependency checks, the Rust tests, the
+build and the `.phpt` suite. Dev shells per PHP version, sanitizers, the
 parity suite and commit conventions are in
 [contributing.md](docs/contributing.md).
 

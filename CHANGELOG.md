@@ -11,6 +11,33 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Removed
+
+- The `opcov` command and the PHP package `opcov/phpunit`. This repository is
+  now the extension and the report format, and
+  [phpelt](https://github.com/stubbedev/phpelt) runs tests with the extension
+  and reads its reports. The report stays `opcov-report/2`, which phpelt reads whichever
+  release wrote it. `opcov/phpunit` 0.8 refuses an extension of another minor
+  version, so replace both at once.
+
+  | Until 0.8.4 | Now |
+  |---|---|
+  | `opcov-phpunit <command>`, `OpCov\PHPUnit\Extension` | `phpelt coverage run -- <command>` |
+  | `opcov merge` | `phpelt coverage merge` |
+  | `opcov convert`, `opcov-cov` | `phpelt coverage convert` |
+  | `opcov gate` | `phpelt coverage gate` |
+  | `opcov impact` | `phpelt coverage impact` |
+  | `opcov stitch` | `phpelt coverage stitch` |
+  | `opcov check` | `phpelt coverage check` |
+  | `opcov doctor` | `phpelt coverage doctor` |
+  | `opcov consumers` | `phpelt uses` |
+  | `opcov graph` | `phpelt graph` |
+  | `opcov serve` | nothing to keep running; `phpelt lsp` for editors |
+  | `OpCov\PHPUnit\Driver` | none: `phpelt coverage run`, then `phpelt coverage convert` |
+
+- The release assets `opcov-cli-*`, and `opcov-cli` in the flake's packages and
+  overlay. The flake's default package is the extension for PHP 8.5 NTS.
+
 ## [0.8.4] - 2026-12-30
 
 ### Fixed
@@ -78,14 +105,14 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov check` runs without `--report`, for a PHP without the extension: it
   lists git's change since `HEAD` and its consumers, runs every test and exits 1
   with `check: coverage was not checked`. There is no test selection and no
-  snapshot in that mode ([docs/cli.md](docs/cli.md#opcov-check), #281).
+  snapshot in that mode ([docs/cli.md](https://github.com/stubbedev/opcov/blob/v0.8.4/docs/cli.md#opcov-check), #281).
 - `\opcov\finish(?string $test = null)` ends a test like `\opcov\stop($test)` and
   `\opcov\reset()`, without building the hits as a PHP array. `opcov/phpunit` uses it,
   so it needs the extension of the same release
   ([docs/configuration.md](docs/configuration.md#collection-api)).
 - `opcov convert` writes php-code-coverage's other formats: `text`, `crap4j`,
   `openclover`, `phpunit-xml`, `jsonl` and `php`, with the options PHPUnit has
-  for them ([docs/cli.md](docs/cli.md#opcov-convert)).
+  for them ([docs/cli.md](https://github.com/stubbedev/opcov/blob/v0.8.4/docs/cli.md#opcov-convert)).
 - `opcov convert --coverage-targeting <DIR>` limits what each test covers to the
   code its `#[CoversClass]`, `#[CoversMethod]` and other coverage attributes
   name, and `--strict-coverage` leaves out tests that run anything else, as
@@ -99,12 +126,12 @@ as the release notes, and refuses to release a version that has no section here.
   feasible paths and lists the paths no test took. Paths that types, literals or
   assigned values make impossible do not count. `--path-limit <N>` exempts functions
   with more than `N` feasible paths and still names them
-  ([docs/gate.md](docs/gate.md#paths-no-test-took), #241).
+  ([docs/gate.md](https://github.com/stubbedev/opcov/blob/v0.8.4/docs/gate.md#paths-no-test-took), #241).
 - `opcov convert --path-coverage` writes path coverage in php-code-coverage's
   `text`, `crap4j`, `phpunit-xml`, `php` and `php-12` formats
-  ([docs/cli.md](docs/cli.md#path-coverage), #242).
+  ([docs/cli.md](https://github.com/stubbedev/opcov/blob/v0.8.4/docs/cli.md#path-coverage), #242).
 - The PHPUnit extension has a `path_coverage` parameter, which makes `opcov-phpunit`
-  record paths ([docs/phpunit.md](docs/phpunit.md#register-the-extension)).
+  record paths ([docs/phpunit.md](https://github.com/stubbedev/opcov/blob/v0.8.4/docs/phpunit.md#register-the-extension)).
 
 ### Changed
 
@@ -112,7 +139,7 @@ as the release notes, and refuses to release a version that has no section here.
   wrote no report suggests leaving out `--report` to check without coverage (#281).
 - `opcov consumers` and `graph` keep what each file uses in `.opcov/results-go.cache`. The next
   search analyses only the files a change can affect, and none when nothing changed
-  ([docs/cli.md](docs/cli.md#the-caches)).
+  ([docs/cli.md](https://github.com/stubbedev/opcov/blob/v0.8.4/docs/cli.md#the-caches)).
 - The extension finds a file's selection without allocating, and switching a function
   outside the collect paths back to its real handlers walks only the opcodes it uses:
   about 25M fewer instructions on symfony/string's suite.
@@ -139,7 +166,7 @@ as the release notes, and refuses to release a version that has no section here.
 - The `opcov` command is written in Go instead of Rust. Its asset names,
   checksums, attestations and version are what they were; on Linux it is still
   one static binary. Building it from source takes Go instead of
-  `cargo install` ([docs/install.md](docs/install.md#the-opcov-command), #236).
+  `cargo install` ([docs/install.md](https://github.com/stubbedev/opcov/blob/v0.8.4/docs/install.md#the-opcov-command), #236).
   What differs in its behaviour:
   - `opcov graph --diff` with `--head` or `--link-template` is refused, since
     both only apply with `--base`; they were ignored before.

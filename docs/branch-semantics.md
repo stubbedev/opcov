@@ -19,9 +19,9 @@ edge by the opcode that ends the block it leaves (`EdgeKind`,
 - Every outcome has a **site**, the index of the opcode it comes from. All
   outcomes of one site are the outcomes of one source construct, so several
   constructs on one line (`$a ?? 1, $b ?? 2`) stay apart.
-- An outcome's `line` is the line of its opcode. Spans (columns) are added
-  from the source when a report is read (`internal/syntax`; see
-  [cli.md](cli.md#opcov-doctor)).
+- An outcome's `line` is the line of its opcode. Spans (columns) come
+  from the source, which a reader of the report such as
+  [phpelt](https://github.com/stubbedev/phpelt) adds.
 - Measured files are compiled without `switch` jump tables, so every `case`
   is a comparison and a jump ([configuration.md](configuration.md#jump-tables)).
 
@@ -158,7 +158,7 @@ When every case of a `switch (true)` is an `===` comparison, the report names it
 outcomes `MatchArm(n)`: PHP compiles `case $a === 1` to the same opcodes as the
 arm `1` of a `match ($a)`, so the extension cannot tell them apart. The
 numbers then count the bodies, `default` included, in source order.
-`opcov gate` has the source and names them `SwitchCase(n)` and `SwitchDefault`,
+`phpelt coverage gate` has the source and names them `SwitchCase(n)` and `SwitchDefault`,
 as above; markers use those names too.
 
 ### `LoopEnter`, `LoopSkip`
@@ -233,7 +233,7 @@ source. Reported, **excluded from verdicts**:
 
 An edge opcov could not classify: a chain of comparisons that is neither a
 `match` nor a `switch`, or an opcode with an unexpected number of successors.
-`Jump` counts toward verdicts, and `opcov doctor` lists it as an outcome
+`Jump` counts toward verdicts, and `phpelt coverage doctor --report` lists it as an outcome
 without a source construct. It indicates a gap in opcov's classification
 and is worth a bug report with `\opcov\get_debug_info()` of the file.
 
@@ -255,16 +255,14 @@ Which outcomes a consumer must see taken:
 | `LoopEnter`, `LoopSkip` | yes | no |
 | every other kind | yes | yes |
 
-`opcov gate` reports an unseen outcome only when it counts; `opcov convert`
-writes only counting outcomes as branches; `opcov doctor` fails only on
-unmatched outcomes that count ([cli.md](cli.md)).
+`phpelt coverage gate` reports an unseen outcome only when it counts, and
+`phpelt coverage convert` writes only counting outcomes as branches.
 
 ## Source mapping coverage
 
-A report's outcomes carry the line of their opcode only; `internal/syntax` adds
-the construct and its exact span when a report is read, and `opcov doctor
---report` lists every outcome it cannot map. It matches by line, construct
-kind and compilation order: the opcode of an `&&`, `||`, `??`, `?:`, `?->` or
+A report's outcomes carry the line of their opcode only. The construct and its
+exact span come from the source when a report is read, by line, construct kind and
+compilation order: the opcode of an `&&`, `||`, `??`, `?:`, `?->` or
 condition carries the line of the last sub-expression PHP compiled before it
 (the right end of a multi-line left operand, the last argument of a call), so
 each construct claims those lines and no others.
@@ -299,8 +297,8 @@ A line that still allows two readings stays unmatched.
 
 Measured on the corpus of [scale.md](scale.md#source-mapping) (symfony,
 laravel, drupal, doctrine/orm, doctrine/dbal and phpunit, 32,726 files compiled
-with every file selected, PHP 8.5.13), with `write_report()` and `opcov doctor
---report`:
+with every file selected, PHP 8.5.13), with `write_report()` and the
+`opcov doctor --report` of 0.8.4:
 
 | Outcomes | `Engine` | Source outcomes | With a span |
 |---|---|---|---|
@@ -381,8 +379,7 @@ contributes "ran two or more times" (taken by the tests in `second`) and,
 unless `zero` is `null`, "ran zero times" (taken by the tests in `zero`), next
 to the branches of its counting outcomes. The totals of branches and covered
 branches of a function are therefore the same in lcov, Clover, Cobertura,
-HTML, the PHPUnit 13 driver and `.cov` converter, and the php-code-coverage
-reports of `opcov convert`.
+HTML and the php-code-coverage formats of `phpelt coverage convert`.
 
 Both findings are anchored at the loop's `site`, the opcode that tests the
 loop (the `FE_FETCH` of a `foreach`, the conditional jump of a `for`, `while`
@@ -393,7 +390,7 @@ or `do-while`; the `site` of the loop's `LoopBack` outcome), and at its
 |---|---|
 | lcov `BRDA` | block `2i + 1`; branch `2n` ran zero times, `2n + 1` ran two or more times |
 | Clover, Cobertura, HTML | two conditions on the loop's `line` |
-| php-code-coverage (driver, `.cov` and the php-code-coverage formats of `opcov convert`) | branches `N + 2n` (ran zero times) and `N + 2n + 1` (two or more), where `N` is one more than the largest outcome number of the function (0 when it has no outcome); `op_start` = `op_end` = `site`, `line_start` = `line_end` = `line` |
+| php-code-coverage (`.cov` and the php-code-coverage formats) | branches `N + 2n` (ran zero times) and `N + 2n + 1` (two or more), where `N` is one more than the largest outcome number of the function (0 when it has no outcome); `op_start` = `op_end` = `site`, `line_start` = `line_end` = `line` |
 
 A finding whose `zero` is `null` is not a branch in any format.
 
@@ -450,12 +447,8 @@ coverage on everything both can express; these are the differences by design:
 - **Paths are counted, not enumerated.** Xdebug's path coverage lists the paths
   through a function, whose number grows exponentially with its branches. opcov
   records the paths calls took (`opcov.path_coverage=1`) beside a graph of the
-  possible ones, and `opcov gate --paths` counts the feasible ones on that graph
-  ([gate.md](gate.md#paths-no-test-took)). The PHPUnit driver refuses
-  `--path-coverage`, since php-code-coverage expects the list
-  ([phpunit.md](phpunit.md#phpunit-133-the-opcov-driver));
-  [`opcov convert --path-coverage`](cli.md#path-coverage) writes the list for functions
-  with up to 65536 paths.
+  possible ones, and `phpelt coverage gate --paths` counts the feasible ones on
+  that graph.
 - **Loops run zero and two or more times.** Xdebug cannot express either;
   opcov reports both per loop.
 - **Outcomes have kinds.** Xdebug reports opcode-level branches with target

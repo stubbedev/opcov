@@ -3,7 +3,7 @@
 Every time opcov refuses to collect, `opcov\CannotCollectException` carries a
 message that ends with a link to one entry on this page. `opcov\get_status()`
 names the same entry in `off_code`, lists every conflict it finds under
-`conflicts`, and `php --ri opcov` prints them too. `opcov doctor` runs all of
+`conflicts`, and `php --ri opcov` prints them too. `phpelt coverage doctor` runs all of
 these checks in a child PHP process that uses your INI files and prints each
 problem with its fix. A problem with a single file never turns collection off:
 opcov skips that file, and `get_status()` names the entry in the file's
@@ -22,7 +22,7 @@ handler of every probed opcode, so PHP keeps running at full speed. The report
 for this process cannot be trusted and is refused.
 
 **Fix:** rerun the suite. If the panic comes back, file a bug with the message,
-the output of `opcov doctor` and the output of `opcov\get_debug_info()` for the
+the output of `phpelt coverage doctor` and the output of `opcov\get_debug_info()` for the
 file that was running.
 
 ## second-thread
@@ -58,7 +58,7 @@ setting is `PHP_INI_SYSTEM`/`PHP_INI_PERDIR`, so `ini_set()` cannot turn it on
 later.
 
 **Fix:** set `opcov.enabled=1` in an INI file or with `php -d opcov.enabled=1`.
-The `opcov-phpunit` launcher does this for you.
+`phpelt coverage run` does this for you.
 
 ## no-reserved-slot
 
@@ -104,8 +104,8 @@ collecting coverage.
 opcov measures only the files that `opcov.collect_paths` selects, and nothing is
 selected.
 
-**Fix:** set `opcov.collect_paths` to the source directories, or let the
-`opcov-phpunit` launcher derive it from the `<source>` element of
+**Fix:** set `opcov.collect_paths` to the source directories, or let
+`phpelt coverage run` derive it from the `<source>` element of
 `phpunit.xml`.
 
 ## invalid-exclude-pattern
@@ -246,19 +246,19 @@ probes as well.
 **Fix:** set `pcov.enabled=0` (PCOV then installs nothing) or do not load
 PCOV.
 
-# Problems `opcov doctor` finds outside the extension
+# Problems `phpelt coverage doctor` finds outside the extension
 
-`opcov doctor` reports these when the extension cannot report anything itself,
+`phpelt coverage doctor` reports these when the extension cannot report anything itself,
 because PHP did not load it or the self-test could not run.
 
 ### extension-not-loaded
 
-The PHP binary `opcov doctor` ran (`--php`, default `php` from `PATH`) does not
+The PHP binary `phpelt coverage doctor` ran (`--php`, default `php` from `PATH`) does not
 load opcov.
 
 **Fix:** add `extension=opcov` (or the full path of `opcov.so`) to an INI file
 that PHP reads. `php --ini` lists the loaded `php.ini` and the scanned
-directory; `opcov doctor` prints both too.
+directory; `phpelt coverage doctor` prints both too.
 
 ### build-mismatch
 
@@ -267,7 +267,7 @@ minor version (`Module compiled with module API=…`) or another thread-safety
 mode (`Module compiled with build ID=API…,NTS` against `…,TS`, or the dynamic
 loader's `undefined symbol: executor_globals` for an NTS build in a ZTS PHP and
 `undefined symbol: tsrm_get_ls_cache` the other way round). PHP prints the
-raw numbers while it starts; `opcov doctor` translates them into the PHP
+raw numbers while it starts; `phpelt coverage doctor` translates them into the PHP
 version and build to install. `php --ri opcov` cannot show this, since the
 extension is not loaded; once it is loaded, its `Built for` row names the PHP
 version, thread safety and module API it was built for.
@@ -277,14 +277,13 @@ build of the PHP that runs the tests.
 
 ### version-mismatch
 
-The extension and the `opcov` CLI come from different compatibility lines (a
-different major version, or before 1.0 a different minor version).
+The extension writes a report version that the command does not read.
 
-**Fix:** install both from the same opcov release.
+**Fix:** use the newest phpelt, or an older opcov.
 
 ### self-test-failed
 
 opcov is loaded and reports no problem, yet the probe self-test (a two-line
 branch in a temporary file) did not produce the expected lines and outcome.
 
-**Fix:** file a bug with the full `opcov doctor` output.
+**Fix:** file a bug with the full `phpelt coverage doctor` output.

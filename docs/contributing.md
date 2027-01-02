@@ -12,12 +12,9 @@ change the way this repository expects. How the extension works is in
 | `crates/opcov-sys` | Bindings: bindgen over the target PHP's headers plus a C shim (`shim/`) of accessors for macros and inline functions |
 | `crates/opcov-ext` | The extension (`cdylib`): module entry, compile hooks, probes, the `\opcov\` API. With `opcov-sys`, the only crate with `unsafe` |
 | `crates/opcov-core` | Pure logic without PHP: CFG model and edge classification, outcome plan, file selection, report schema |
-| `cmd/opcov`, `internal/` | The `opcov` command, in Go: one file per subcommand in `cmd/opcov`, the logic behind them in `internal/` |
-| `testdata/projects` | PHP projects the Go tests index: Laravel applications cut down to what each test reads |
-| `php/phpunit` | The Composer package `opcov/phpunit` |
 | `tests/phpt` | `.phpt` tests of the extension, one directory per area |
 | `tests/diff`, `tools/measure` | The parity suite and the benchmark harness |
-| `schema/` | The report's JSON Schema |
+| `schema/` | The report's JSON Schema, the contract with [phpelt](https://github.com/stubbedev/phpelt) |
 | `nix/` | Toolchain, packages, checks and dev shells |
 
 ## Toolchain and dev shell
@@ -29,15 +26,13 @@ rust-analyzer and rust-src, chosen by rust-overlay and pinned through
 `flake.lock`, so Dependabot moves it forward. There is no stable fallback and
 no MSRV; `Cargo.toml` declares no `rust-version`.
 
-The `opcov` command builds with the Go of the flake's `devtools` input
-(`nix/build.nix`), which the dev shell, `nix build` and the musl release build
-share; `go.mod` names the oldest Go that builds it. Its modules are committed
-under `vendor/`, which every build reads, so no hash has to follow a bump. Run
-`go mod vendor` after changing `go.mod`; Dependabot does so in its pull requests.
+`just runners` and `tools/measure/gate` need phpelt. `flake.lock` pins the
+commit, the dev shell names its source in `PHPELT_SOURCE`, and the Go of the
+flake's `devtools` input builds it.
 
 Every dev tool comes from the flake: the toolchain with rust-analyzer, clippy,
 rustfmt and Miri, treefmt, cargo-nextest, cargo-shear, cargo-deny, cargo-fuzz,
-bacon, sccache, Go, gopls, golangci-lint, just, jq, git, gh, mago, Composer,
+bacon, sccache, Go, just, jq, git, gh, Composer,
 libclang and PHP with its headers. Enter it with `direnv allow` or
 `nix develop`.
 
@@ -131,8 +126,7 @@ extensions' own php-src test suites switched off:
   `/bin/sh` uses the host's dynamic linker, which on Ubuntu is stripped of the
   symbols memcheck needs to start, so such a child runs untraced, along with
   everything it spawns (which is why the tests start every child without a
-  shell, see [Test layers](#test-layers)), and `*/opcov`, because memcheck
-  reports the Go runtime's own stack handling as errors; and
+  shell, see [Test layers](#test-layers)); and
   `--suppressions` with the suppression file in `nix/shell.nix`, one entry per
   known false positive, each with its justification. It also sets
   `USE_TRACKED_ALLOC=1`, which `run-tests.php -m` does not: with
@@ -202,25 +196,23 @@ extension builds set `OPCOV_ALLOW_UNRELEASED_PHP=1` (`phptForPhpSrc` in
 | Layer | Command | What it covers |
 |---|---|---|
 | Rust unit and integration tests | `just test` (`cargo nextest run`, profiles in `.config/nextest.toml`) | `opcov-core` (CFG model, classification, plan, schema, including the golden CFG fixtures in `crates/opcov-core/tests/golden/cfg/`), the extension's pure parts |
-| Go vendoring, vet, lint and tests | `just go-check` (`go-vendor-check`, `go-vet`, `go-lint` with `.golangci.yml`, `go-test`) | the `opcov` command: every subcommand end to end in `cmd/opcov`, the packages under `internal/` |
-| Go tests under a symlinked temporary directory | `just go-test-symlinked` | projects reached through a symlink, as `/tmp` and `/var` are on macOS |
 | Lints | `just lint`, `just fmt-check`, `just deny`, `just shear` | clippy at the levels below, treefmt, the dependency policy, unused dependencies |
-| `.phpt` | `just phpt` | the extension against a real PHP, through php-src's `run-tests.php`: builds the extension with `engine-selftest` and the CLI, then runs `tests/phpt`. `tests/phpt/golden/cfg.phpt` checks that the CFG snapshots the extension builds match the golden fixtures |
+| `.phpt` | `just phpt` | the extension against a real PHP, through php-src's `run-tests.php`: builds the extension with `engine-selftest`, then runs `tests/phpt`. `tests/phpt/golden/cfg.phpt` checks that the CFG snapshots the extension builds match the golden fixtures |
 | One `.phpt` area | `just phpt-run <extension> <paths>` | for example `just phpt-run target/debug/libopcov_ext.so tests/phpt/outcomes` |
 | Miri | `just miri` | `opcov-core`'s tests under Miri (`-Zmiri-disable-isolation`, four proptest cases per property), without the `schema::` tests, whose third-party JSON Schema validator is too slow under Miri |
 | Fuzzing | `just fuzz <target> <seconds>` | the `cargo fuzz` targets in `crates/opcov-core/fuzz` (`cfg_classify`, `report_parse`) from their seed corpus, with a 2 GB RSS limit; crashing inputs land in `crates/opcov-core/fuzz/artifacts/` |
 | Sanitizers | `nix develop .#php85-asan -c just phpt`, `nix develop .#php85-debug -c just phpt` | the `.phpt` suite under ASan and UBSan, in a debug PHP, and under Valgrind ([Against a debug php-src](#against-a-debug-php-src)) |
-| PHP package | `just php-check` | builds the extension, runs `composer install` in `php/phpunit` and its fixture projects (PHPUnit 12, PHPUnit 13, Pest 4), then `mago analyze`, `mago lint`, `mago fmt --check` and the package's unit and integration tests with `OPCOV_EXTENSION` set to the built extension |
+| Test runners | `just runners` | the built extension under PHPUnit 12 and 13, Pest 4 and 5, paratest and isolated processes, which each have to give the same report: phpelt's `TestRunners`, from the phpelt that `flake.lock` pins. It installs the runners with Composer |
 | Parity | `tools/measure/parity` | opcov against PCOV and Xdebug ([parity.md](parity.md)) |
 | Benchmarks | `tools/measure/bench` | wall time, RSS and report size against the other drivers ([benchmarks.md](benchmarks.md)) |
 
-`just check` runs fmt-check, lint, deny, shear, test, build, go-check and phpt
-in that order. `just watch [job]` reruns a bacon job on every save.
+`just check` runs fmt-check, lint, deny, shear, test, build and phpt in
+that order. `just watch [job]` reruns a bacon job on every save.
 `just --list` shows every recipe.
 
 A `.phpt` test that has to start another process must go through
-`tests/phpt/support/coverage.inc`: `opcov_child()` for PHP, `opcov_cli()` for
-the opcov binary, both built on `opcov_spawn()`. It starts the child with
+`tests/phpt/support/coverage.inc`: `opcov_child()` for PHP with the extension,
+built on `opcov_spawn()`. It starts the child with
 `proc_open()` and an argument array, never through a shell, so the Valgrind
 job traces the child (see `--trace-children-skip` above); it passes the
 current environment minus the CGI request variables `run-tests.php` sets
@@ -241,8 +233,7 @@ timeout 900 systemd-run --user --scope --quiet -p MemoryMax=6G -p MemorySwapMax=
 ```
 
 Scope builds and tests to the crate you change
-(`cargo nextest run -p opcov-core`) or the package (`go test ./internal/gate`)
-instead of running everything on every iteration. Leave the full matrix
+(`cargo nextest run -p opcov-core`) instead of running everything on every iteration. Leave the full matrix
 (`nix flake check`, php-src builds, sanitizer runs, the parity corpus, the full
 benchmark matrix) to CI unless you need it.
 
@@ -258,24 +249,21 @@ pulls. The flake's `nixConfig` names the same cache, so a local
 `nix develop` substitutes from it too once you accept the flake's
 configuration. `.github/actions/plan`
 evaluates the workspace version, the flake's nightly as
-a rustup toolchain name, its Go version and the release image matrix. The job
+a rustup toolchain name and the release image matrix. The job
 names are stable, so any of them can be made a required check.
 
 | Workflow | Trigger | Job | What it runs |
 |---|---|---|---|
 | `ci.yml` | every pull request, push to `main` | `check-list`, `check` | `check-list` asks the flake which checks each platform declares, and `check` runs one of them per job, so they run in parallel instead of one serial `nix flake check`. x86_64 Linux runs every check: treefmt, `just lint`, `just shear`, `just test` (nextest's `ci` profile), `just deny bans licenses sources`, the overlay, and the whole `.phpt` suite for every PHP build including the clang CALL and TAILCALL builds. aarch64 Linux runs the same static checks with `phpt-php85` and `phpt-php86-zts`, since the PHP versions differ inside the engine rather than per architecture. No macOS check runs here, because GitHub often has no macOS runner free: `release.yml` builds the macOS archives |
-| | | `php-package` | `nix develop -c just php-check` (Composer needs the network, which the Nix sandbox lacks) |
-| | | `go` | `nix develop -c just go-check` (the Go modules need the network, which the Nix sandbox lacks), then `just go-test-symlinked`, which stands in for a macOS run of the Go tests |
+| | | `runners` | `nix develop -c just runners` (Composer needs the network, which the Nix sandbox lacks) |
 | | | `miri` | `nix develop -c just miri` |
 | | | `plan`, `musl` | the musl build: `musl.yml` for every release image |
 | `musl.yml` | called by `ci.yml` and `release.yml` | `build` | for every PHP image of the release matrix, on x86_64 and aarch64: `docker/musl.Dockerfile` in the official Alpine PHP image builds the extension with the flake's nightly, runs the whole `.phpt` suite against the self-test build and packages the release build as the musl archive |
-| | | `cli` | on x86_64 and aarch64: `docker/cli-musl.Dockerfile` builds the statically linked `opcov` command in the official `golang` Alpine image of the flake's Go version, packages it with `just dist-cli` and runs it in a clean Debian image; the macOS arm64 binary comes from the flake's `cli-dist` check and the `release` package |
 | `sanitizers.yml` | push to `main`, nightly, manual | `asan-ubsan` | `nix develop .#php85-asan -c just phpt` on x86_64 Linux |
 | | | `debug-valgrind` | on x86_64 Linux, `just phpt` in `php85-debug`, where a `ZEND_DEBUG` assertion or a leak report fails its test, then again under Valgrind (`TEST_PHP_ARGS="-m --show-mem"`), where any leak fails |
 | `fuzz.yml` | nightly, manual | `targets`, `fuzz` | every target listed in `crates/opcov-core/fuzz/Cargo.toml`, 300 s each with `just fuzz`; on failure the crashing inputs are uploaded as `fuzz-artifacts-<target>` |
 | `php-src-nightly.yml` | nightly, manual | `phpt`, `report` | the `.phpt` suite against php-src `master`, NTS and ZTS; a failure opens or comments on an issue |
 | `security.yml` | every pull request, push to `main`, nightly | | CodeQL, Grype, `just deny advisories` and, on pull requests, dependency review |
-| `split-phpunit.yml` | push to `main`, `v*` tags, manual | `split` | `git subtree split --prefix=php/phpunit` pushed to the read-only [stubbedev/opcov-phpunit](https://github.com/stubbedev/opcov-phpunit) (its `main`, or the tag) with the `OPCOV_PHPUNIT_DEPLOY_KEY` deploy key, then Packagist's update API for `opcov/phpunit` (`PACKAGIST_USERNAME`, `PACKAGIST_TOKEN`) |
 | `release.yml` | `v*` tags | | checks the tag against `Cargo.toml` and `CHANGELOG.md`, builds every release archive with Nix (`nix build .#release`) and on musl (`musl.yml`), pushes the Docker images and creates the GitHub release, with provenance attestations. A release archive is gated on the whole `.phpt` suite on x86_64 Linux, the reference platform the same commit's `ci.yml` already ran it on, and on `tests/phpt/smoke` elsewhere, which `just dist` reruns on the archive it just built |
 
 Dependabot keeps crates, workflows and flake inputs current.
@@ -283,14 +271,14 @@ Dependabot keeps crates, workflows and flake inputs current.
 ### Nix outputs
 
 The extension and its checks are built with
-[crane](https://github.com/ipetkov/crane), the `opcov` command with
-`buildGoModule` (`nix/build.nix`, `nix/package.nix`; the dev shells are
-`nix/shell.nix`; PHP builds are listed once in `nix/php.nix`). `nix build` builds the `opcov` CLI;
+[crane](https://github.com/ipetkov/crane) (`nix/build.nix`, `nix/package.nix`; the dev shells are
+`nix/shell.nix`; PHP builds are listed once in `nix/php.nix`). `nix build` builds the
+extension for PHP 8.5 NTS;
 `opcov-php84` ... `opcov-php86-zts` build the extension per PHP;
 `php84-with-opcov` ... are PHP with opcov loaded; `release` builds every
 release archive; `docker-*` build the layer images. `checks.<system>` names the
 checks that platform runs, so `nix flake check` on x86_64 Linux runs every one
-and arm64 macOS only `treefmt`, `phpt-php85` and `cli-dist`. `nix fmt` (or `just fmt`)
+and arm64 macOS only `treefmt` and `phpt-php85`. `nix fmt` (or `just fmt`)
 formats every file through treefmt (`nix/treefmt.nix`). Nix only sees files
 tracked by git.
 
@@ -347,8 +335,7 @@ A new PHP minor is added at its first release candidate
 7. `nix/php.nix`: `phpBuilds` (NTS and ZTS), which drives the packages, the
    dev shells, the `.phpt` checks and the release archives, and
    `phpOfficialImages` for the Docker images.
-8. The `php` constraint in `composer.json` (PIE) and in
-   `php/phpunit/composer.json`.
+8. The `php` constraint in `composer.json` (PIE).
 9. `docs/support.md`, `docs/install.md` and `CHANGELOG.md`.
 
 Then run `just test` and `just phpt` in the new version's dev shell.

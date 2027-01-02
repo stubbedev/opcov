@@ -18,11 +18,10 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: opcov doctor
+      label: phpelt coverage doctor
       description: |
-        Run `opcov doctor --php "$(command -v php)"` with the same PHP, INI files and environment as the test run
-        (for PHPUnit through the launcher, `opcov doctor` with `PHP_INI_SCAN_DIR` set as the launcher sets it) and paste
-        the whole output.
+        Run `phpelt coverage doctor --php "$(command -v php)"` ([phpelt](https://github.com/stubbedev/phpelt)) with the
+        same PHP, INI files and environment as the test run and paste the whole output.
       render: text
     validations:
       required: true

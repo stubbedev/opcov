@@ -7,12 +7,11 @@ opcov has two version numbers, each following
 
 | Artifact | Version | Where it is defined |
 |---|---|---|
-| The extension (`opcov.so`), the `opcov` CLI and the PHP package `opcov/phpunit` | `<major>.<minor>.<patch>`, one number for all three | `[workspace.package] version` in `Cargo.toml`, which every build of the Go CLI stamps into it (`just version` prints it); a release is the tag `v<version>`; the PHP package's version constant is checked against it by its own tests |
+| The extension (`opcov.so`) | `<major>.<minor>.<patch>` | `[workspace.package] version` in `Cargo.toml` (`just version` prints it); a release is the tag `v<version>` |
 | The report schema | `opcov-report/<major>` | `docs/report-schema.md`, section "Version policy" |
 
-For the extension and the CLI, a major version changes when an existing user
-has to change something: a `\opcov\` function or its result shape, an INI
-setting, a CLI flag or exit code, or the oldest report schema the CLI reads. A
+A major version of the extension changes when an existing user has to change
+something: a `\opcov\` function or its result shape, or an INI setting. A
 minor version adds features, new PHP minors or platforms. A patch fixes bugs.
 Removing a PHP minor that php.net no longer supports happens in a minor release.
 Before 1.0.0, a minor release may also break.
@@ -21,10 +20,10 @@ The report schema records only its major version; additive changes keep it, and
 readers reject a major version they do not know. The schema version does not
 follow the extension's version. `docs/report-schema.md` holds the details.
 
-The PHP package checks the loaded extension at startup and refuses to run
-unless both are on the same compatibility line: the same major version, or
-the same minor version before 1.0.0. After writing a report it also checks
-that the file declares `opcov-report/2`.
+[phpelt](https://github.com/stubbedev/phpelt) has its own version. The report
+schema and the functions in [configuration.md](configuration.md) are what it
+relies on, and it names an extension that does not fit in
+`phpelt coverage doctor`.
 
 ## Supported PHP versions
 

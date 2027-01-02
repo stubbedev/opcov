@@ -127,7 +127,7 @@ this array and fits in an unsigned 32-bit integer.
 A line, outcome or loop finding is covered when any entry hit it, a test or a
 bucket: code that a static cache, a data provider or a class setup runs once
 per run cannot run again inside a test, and it still runs on every run. Test
-selection ([`opcov impact`](cli.md#opcov-impact)) maps a bucket to the tests
+selection (`phpelt coverage impact`) maps a bucket to the tests
 that depend on it instead of naming it as a test.
 
 ### `files.<path>`
@@ -141,7 +141,7 @@ the first 16 lowercase hex digits of the source's `sha256`. The same source
 evaluated at the same site has the same name in every process, so such
 entries merge like files; different sources at one site are different
 entries. They have no file on disk to read: tools that need the source skip
-them (`opcov convert` and `opcov doctor`, see
+them (`phpelt coverage convert` and `doctor`, see
 [configuration.md](configuration.md#eval-and-stream-wrappers)).
 
 | Member | Type | Meaning |
@@ -269,7 +269,7 @@ Outcome kinds are the strings `IfTrue`, `IfFalse`, `ShortCircuit`, `Evaluate`,
 | `Finally` | a `finally` block was entered by normal flow (`try` finished, or `return`, `break` or `continue` left it) |
 | `FinallyException` | a `finally` block was entered because an exception unwound the `try` |
 | `Engine` | an engine-internal jump (`JMP_FRAMELESS`, `BIND_INIT_STATIC_OR_JMP`, `ASSERT_CHECK`, a jump table's fallthrough) |
-| `Jump` | an edge opcov could not classify (reported by `opcov doctor`) |
+| `Jump` | an edge opcov could not classify (reported by `phpelt coverage doctor --report`) |
 
 `Engine` outcomes, and the `LoopEnter`/`LoopSkip` outcomes of `foreach`, are
 reported but excluded from verdicts
@@ -310,7 +310,7 @@ taken from the second iteration on are not part of the path. A `foreach` that
 took `LoopSkip` counts as `LoopExit`.
 
 The graph is what the code allows, not what can happen: it holds the path that
-takes `$a === null` and later `$a !== null`. `opcov gate --paths` rules such paths
+takes `$a === null` and later `$a !== null`. `phpelt coverage gate --paths` rules such paths
 out.
 
 ### Span
@@ -363,13 +363,9 @@ Other consumers of the encoding:
 
 - `\opcov\stop()` and `\opcov\executable()` key files by their raw path, as
   PHP names them, and functions by their encoded key; `get_status()` lists
-  paths encoded. The PHPUnit driver and `opcov-cov` decode keys and paths back
-  to bytes for php-code-coverage ([phpunit.md](phpunit.md)).
-- `opcov convert` writes lcov's `SF` as the raw path bytes, so tools that open
-  the source find it; lcov function names (`FN`, `FNDA`) are the encoded keys.
-  Clover, Cobertura and HTML are XML or HTML documents, which cannot carry
-  bytes that are not UTF-8, so they write paths and names encoded. `opcov
-  gate`, `doctor` and HTML read sources from the decoded path.
+  paths encoded.
+- A reader that opens the source, as [phpelt](https://github.com/stubbedev/phpelt) does, decodes
+  the path first.
 
 ## Canonical form
 
@@ -439,8 +435,9 @@ file.
 
 ## Merging
 
-`opcov merge <inputs>... -o <out>` combines the reports of parallel workers,
-for example one `<out>.<TEST_TOKEN>.json` per paratest worker:
+`phpelt coverage merge` combines the reports of parallel workers, and
+`phpelt coverage run` does so on its own. Any tool that merges reports follows
+these rules, which `tests/phpt/report/merge.phpt` holds the extension to:
 
 - The test tables are united, deduplicated and sorted, and every hit list is
   re-indexed into the merged table. A bucket of the same kind and class in
@@ -451,22 +448,8 @@ for example one `<out>.<TEST_TOKEN>.json` per paratest worker:
   the function recorded paths, the merged function has the gap `not_recorded`.
 - The output is canonical, so it is byte-for-byte the same for any order of the
   inputs; merging is commutative, associative and idempotent.
-- The merge refuses, with exit code 1: reports whose `generator`, `settings` or
+- The merge refuses: reports whose `generator`, `settings` or
   `paths` differ, naming the field and both values; a file whose `sha256`
   differs between inputs, naming the path; a function, outcome or loop whose
   model (span; site, kind, line; or for a loop site, kind, line or whether `zero` is `null`; or the path graph) differs between
   inputs; an unknown schema version.
-- Invalid input, unreadable inputs and write errors exit with code 2. The
-  output is written to a temporary file next to it and renamed into place, so a
-  failed merge never leaves a partial report.
-
-Memory: the merge reads every input twice. The first pass reads only the
-headers, skipping the file entries without keeping them, and builds the merged
-test table. The second pass streams all inputs at once in path order: it holds
-one pending path per input and parses an input's next file entry only when the
-merge consumes it. Peak memory is the merged test table plus one index per
-input test, the largest merged file entry, one file entry being parsed, and per
-input one reader thread with its read buffer and one path. It grows with the
-number of inputs only through that per-input constant (one thread and one open
-file per input), never with the size of the inputs. Inputs must not change
-while a merge runs.

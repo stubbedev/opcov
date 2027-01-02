@@ -156,8 +156,7 @@ sequenceDiagram
   snapshot again from the live code.
 - **Plan.** `opcov_core::cfg::Plan` classifies every edge, numbers the
   outcomes (`o0`, `o1`, ... by site and successor) and loops (`l0`, ... by
-  header). `internal/plan` is the Go command's copy, held to the same golden
-  CFG fixtures.
+  header).
 - **Probes** are placed: the label is written into each probed opcode. A
   unit keeps the opcode indexes of its probes in one sorted array of 4-byte
   entries and the probes (24 bytes each) in a parallel array. A table of 4

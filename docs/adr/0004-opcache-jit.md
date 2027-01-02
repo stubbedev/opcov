@@ -26,7 +26,7 @@ A conflict found at request startup keeps opcov from installing anything: no
 user opcode handlers, no compile hooks, no probes. `ensure_can_collect()` then
 throws `CannotCollectException` with a message that names the setting, its
 value, the value to use and the troubleshooting entry. `get_status()['conflicts']`,
-`php --ri opcov` and `opcov doctor` list every conflict found, not only the first.
+`php --ri opcov` and `phpelt coverage doctor` list every conflict found, not only the first.
 
 | Setup | Verdict | Code |
 |---|---|---|
@@ -115,25 +115,21 @@ the CLI, where OPcache's cache lives for one process.
 
 So the JIT is refused globally.
 
-### Running the PHPUnit package with OPcache
+### Running tests with OPcache
 
-The `opcov-phpunit` launcher writes `opcov.ini` into a per-run directory that it
-appends to `PHP_INI_SCAN_DIR` before it re-executes PHP, so every PHP process of
-the run (paratest workers included, which inherit the environment) reads it. The
-OPcache settings fit into the same mechanism without the package passing or
-validating `-d` flags for children:
+A launcher of tests puts the settings into an INI file of a directory that it
+appends to `PHP_INI_SCAN_DIR`, so every PHP process of the run (paratest workers
+included, which inherit the environment) reads them, as `phpelt coverage run`
+does. The OPcache settings fit into the same mechanism:
 
 - users who want OPcache's cache in the CLI pass the supported values the same
-  way as any other setting, `opcov-phpunit -d opcache.enable_cli=1 -d
-  opcache.optimization_level=0 -d opcache.jit=disable`; the launcher writes
-  `-d` settings into the same INI file, so workers inherit them;
+  way as any other setting, `phpelt coverage run -d opcache.enable_cli=1 -d
+  opcache.optimization_level=0 -d opcache.jit=disable -- <command>`, and workers
+  inherit them;
 - when a conflicting value is set anyway (in `php.ini`, a scanned file or the
-  environment), the extension refuses in every process: the package's existing
-  `ensure_can_collect()` call at startup aborts with the message, the setting and
-  the value to use. No second validation in PHP is needed, and none can drift
-  from the extension's.
-
-The package itself is unchanged by this ADR.
+  environment), the extension refuses in every process, and
+  `ensure_can_collect()` throws with the message, the setting and the value to
+  use. No second validation is needed, and none can drift from the extension's.
 
 ## Consequences
 

@@ -86,15 +86,14 @@ path of the file that called `eval()`).
 With `1`, the report also holds, for every measured function, the paths its
 calls took and the tests that took them
 ([report-schema.md](report-schema.md#paths-of-a-function)), which
-[`opcov gate --paths`](gate.md#paths-no-test-took) reads.
+`phpelt coverage gate --paths` reads.
 
 It is off by default because it keeps more probes armed: an outcome's probe
 normally disarms once every outcome of its construct was seen, and a path needs
 every decision of every call. The cost on a real test suite is in
 [gate.md](gate.md#cost-of-recording-paths).
 
-With the `opcov-phpunit` launcher, turn it on with the extension's
-`path_coverage` parameter ([phpunit.md](phpunit.md#register-the-extension)).
+`phpelt coverage run --paths` turns it on.
 
 ## When the decision is made
 
@@ -146,7 +145,7 @@ subject up in the jump table itself to record the arm taken.
   code (mixins, macros, generated classes) therefore yields one entry per
   source, and the same source evaluated again, in this process or another,
   is the same entry. `stop()`, `executable()`, `get_status()` and
-  `write_report()` all use this name. The `opcov` CLI's `convert` leaves
+  `write_report()` all use this name. `phpelt coverage convert` leaves
   these entries out (they have no source file to show or point to, as
   php-code-coverage leaves eval'd code out of its reports), `doctor` counts
   them without checking them, `merge` keeps them, and `gate` never selects
@@ -296,8 +295,7 @@ foreach ($tests as $test) {
   empty list, and every outcome and loop likewise. Spans (of functions and
   outcomes) are `null`: the extension sees compiled code, which has no
   columns; they come from the source when a report is consumed. It may be called more than once; each call writes the state so far.
-- The report is serialised by `opcov-core`, the same writer as `opcov merge`,
-  to a temporary file next to `$path` (`.<name>.<pid>.tmp`), synced and renamed
+- The report is serialised by `opcov-core` to a temporary file next to `$path` (`.<name>.<pid>.tmp`), synced and renamed
   into place, so `$path` is either the previous file or the complete report.
 - `sha256` is computed once per file at compile time from the bytes PHP
   compiled (the file handle's buffer, or the `eval()`'d string). When OPCache

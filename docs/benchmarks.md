@@ -138,7 +138,7 @@ are not: their ratios compare opcov with no coverage, which ran at the same
 load, but not the other drivers, and their spread between runs of one driver
 is in the tables.
 
-The tables end each test with `finish()`, which `opcov/phpunit` calls. Against
+The tables end each test with `finish()`, which phpelt calls after each test. Against
 0.7.0, opcov alone, instructions relative to no coverage in the same run:
 
 | workload | 0.7.0 | 0.8.0 |

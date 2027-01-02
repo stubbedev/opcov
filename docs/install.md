@@ -1,8 +1,9 @@
 # Installing opcov
 
-opcov is a PHP extension, `opcov.so`, plus the `opcov` command-line tool, which
-[runs without the extension](#the-opcov-command). Every channel below installs a prebuilt
-extension, so none of them needs Rust. An extension only loads into the PHP it
+opcov is a PHP extension, `opcov.so`. Every channel below installs it prebuilt,
+so none of them needs Rust. The command that runs tests with it and reads its
+reports is [phpelt](https://github.com/stubbedev/phpelt), which is installed on
+its own. An extension only loads into the PHP it
 was built for: the same PHP minor version (8.4, 8.5, 8.6), the same thread
 safety (NTS or ZTS) and a non-debug build. Pick the artifact that matches
 `php -v`, which prints `NTS` or `ZTS`.
@@ -184,12 +185,11 @@ The flake builds the extension against each nixpkgs PHP it pins and exposes:
 |---|---|
 | `packages.<system>.opcov-php84`, `-php84-zts`, `-php85`, `-php85-zts`, `-php86`, `-php86-zts` | the extension, at `lib/php/extensions/opcov.so` |
 | `packages.<system>.php84-with-opcov`, ... `php86-zts-with-opcov` | that PHP with its default extensions plus opcov enabled |
-| `packages.<system>.opcov-cli` (also `default`) | the `opcov` command |
-| `overlays.default` | adds `opcov-cli` and `mkOpcovExtension` to your nixpkgs |
+| `packages.<system>.default` | the extension for PHP 8.5 NTS |
+| `overlays.default` | adds `mkOpcovExtension` to your nixpkgs |
 
 ```sh
 nix shell github:stubbedev/opcov#php85-with-opcov --command php -r 'var_dump(\opcov\version());'
-nix run github:stubbedev/opcov -- merge worker-*.json -o coverage.json
 ```
 
 The extension packages carry `extensionName = "opcov"`, so they work with
@@ -212,7 +212,6 @@ PHP from your own nixpkgs, build opcov against it through the overlay:
     devShells.x86_64-linux.default = pkgs.mkShell {
       packages = [
         (pkgs.php85.withExtensions ({enabled, ...}: enabled ++ [(pkgs.mkOpcovExtension pkgs.php85)]))
-        pkgs.opcov-cli
       ];
     };
   };
@@ -238,62 +237,3 @@ as `opcov.so` like a release archive. Building for musl additionally needs
 `RUSTFLAGS="-C target-feature=-crt-static"`, without which Rust drops the
 `cdylib`; `docker/musl.Dockerfile` does exactly this inside an official Alpine
 image.
-
-## The `opcov` command
-
-The `opcov` command-line tool ([cli.md](cli.md)) is a separate native binary. It
-runs without PHP and without the extension:
-
-- `consumers`, `graph` and `serve` read the project's source and Composer's
-  autoload maps.
-- `merge`, `convert`, `gate`, `impact`, `stitch` and `doctor --report` read
-  reports, which another machine or a container may have written.
-- `check --report` runs your test command, which has to write the report, so
-  the PHP that runs the tests needs the extension. Without `--report`, `check`
-  needs git and no extension: it lists the change since `HEAD` and its
-  consumers, runs every test and exits 1, since it checked no coverage.
-- `vendor/bin/opcov` runs in a PHP without the extension.
-- `doctor` without `--report` checks a PHP binary, so it needs one.
-
-Every release carries the binary, statically linked on Linux:
-
-| Asset | Platform |
-|---|---|
-| `opcov-cli-v<version>-x86_64-linux-musl` | x86_64 Linux, any libc |
-| `opcov-cli-v<version>-arm64-linux-musl` | aarch64 Linux, any libc |
-| `opcov-cli-v<version>-arm64-darwin-bsdlibc` | macOS arm64 |
-
-Each is listed in the release's `SHA256SUMS` and has a build-provenance
-attestation, like the extension archives.
-
-**With Composer.** `composer require --dev opcov/phpunit` installs
-`vendor/bin/opcov`. Its first run downloads the binary for the host from the
-release that matches the package version, checks it against that release's
-`SHA256SUMS` and keeps it in the user cache directory (`$XDG_CACHE_HOME/opcov`,
-`~/.cache/opcov`, or `~/Library/Caches/opcov` on macOS). Later runs, and other
-projects on the same version, use the cached binary. Nothing is written to
-`vendor/`, so it can be read-only.
-
-To download the binary ahead of time, in an image build or before a CI job goes
-offline, run the command once as the user that will run the tests:
-
-```sh
-vendor/bin/opcov --version
-```
-
-`vendor/bin/opcov` replaces itself with the binary (through `ext-pcntl`, or as
-a child process with the same standard streams), so arguments, output and exit
-codes are the binary's. On a platform without a prebuilt binary it fails with
-the platforms that have one and the source-build command.
-
-**Without Composer.** Download the asset and verify it as in
-[Verifying an archive](#verifying-an-archive), or use the flake's `opcov-cli`
-package ([Nix](#nix)).
-
-**From source.** Building it needs the Go version `go.mod` names and no Rust or
-PHP. In a checkout, `just go-build opcov` writes a static binary to `./opcov`.
-Without one, pass the version, since a binary built without it refuses to run:
-
-```sh
-CGO_ENABLED=0 go install -ldflags "-X main.version=<version>" github.com/stubbedev/opcov/cmd/opcov@v<version>
-```
