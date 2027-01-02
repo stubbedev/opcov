@@ -1,5 +1,5 @@
 --TEST--
-The report the Go tests of internal/paths read is the report the extension writes for their functions
+The outcomes, loops and paths of the functions in fixtures/functions.php are those of the committed report
 --SKIPIF--
 <?php
 if (PHP_VERSION_ID < 80500 || PHP_VERSION_ID >= 80600) {

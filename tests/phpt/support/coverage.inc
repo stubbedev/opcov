@@ -100,11 +100,6 @@ function opcov_spawn(array $command, array $environment = []): OpcovProcess
     return new OpcovProcess($output, $status);
 }
 
-function opcov_cli(array $arguments, array $environment = []): OpcovProcess
-{
-    return opcov_spawn([getenv('OPCOV_CLI') ?: throw new RuntimeException('OPCOV_CLI does not name the opcov binary'), ...$arguments], $environment);
-}
-
 function opcov_child(string $script, array $ini = [], ?string $binary = null, array $environment = [], array $options = []): string
 {
     $file = tempnam(sys_get_temp_dir(), 'opcov-child-');

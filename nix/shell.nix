@@ -79,7 +79,7 @@
               "--leak-check=full"
               "--track-origins=yes"
               "--keep-debuginfo=yes"
-              "--trace-children-skip=/bin/*,/sbin/*,/usr/*,*/${opcov.cli.meta.mainProgram}"
+              "--trace-children-skip=/bin/*,/sbin/*,/usr/*"
               "--suppressions=${pkgs.writeText "opcov-valgrind.supp" ''
                 # std keeps a thread's handle in a TLS slot (pointing past the Arc header) until a pthread key destructor runs, which never happens for the main thread; report::digests creates the handle through std::thread::scope.
                 {

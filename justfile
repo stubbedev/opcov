@@ -48,12 +48,11 @@ fuzz target seconds:
     trap 'rm -r "$corpus"' EXIT
     cargo fuzz run --fuzz-dir crates/opcov-core/fuzz --target-dir "${CARGO_TARGET_DIR:-{{ justfile_directory() }}/target}/fuzz" "{{ target }}" "$corpus" "crates/opcov-core/fuzz/corpus/{{ target }}" -- -max_total_time={{ seconds }} -rss_limit_mb=2048
 
-# Build the extension with its engine self-test and the opcov CLI, and run the whole .phpt suite against php-config's PHP.
+# Build the extension with its engine self-test, and run the whole .phpt suite against php-config's PHP.
 [script]
-phpt: go-build
+phpt:
     artifacts="$(cargo build --locked --package opcov-ext --features engine-selftest --message-format=json-render-diagnostics)"
     extension="$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "opcov_ext") | .filenames[]' <<<"$artifacts")"
-    export OPCOV_CLI="{{ opcov_cli }}"
     just phpt-run "$extension" tests/phpt
 
 # Run the .phpt tests under `paths` with php-src's run-tests.php, loading the extension at `extension`.

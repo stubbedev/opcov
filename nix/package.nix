@@ -62,7 +62,6 @@
     in
       pkgs.runCommand "opcov-phpt-${name}${lib.optionalString (!full) "-smoke"}" (phptEnv php
         // {
-          OPCOV_CLI = lib.getExe opcov.cli;
           nativeBuildInputs = [pkgs.just];
         }) ''
         cp -r --no-preserve=mode ${suite} source

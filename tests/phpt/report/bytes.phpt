@@ -1,19 +1,17 @@
 --TEST--
-Names and file names that are not UTF-8 keep their bytes: the live API returns the raw file name and canonically encoded keys, reports carry the encoding, merge back to the bytes one process writes and convert (lcov with the raw path, Clover with the encoding)
+Names and file names that are not UTF-8 keep their bytes: the live API returns the raw file name and canonically encoded keys, reports carry the encoding, merge back to the bytes one process writes and decode to the raw file name
 --SKIPIF--
 <?php
 require __DIR__ . '/../support/coverage.inc';
 if (!opcov_filesystem_takes_non_utf8_names()) {
     die('skip the file system refuses file names that are not UTF-8');
 }
-if (!is_executable((string) getenv('OPCOV_CLI'))) {
-    die('skip OPCOV_CLI does not name the opcov binary');
-}
 ?>
 --FILE--
 <?php
 require __DIR__ . '/../support/coverage.inc';
 require __DIR__ . '/fixtures/report.inc';
+require __DIR__ . '/fixtures/merge.inc';
 $dir = opcov_report_dir();
 $file = "$dir/caf\xE9 100%.php";
 file_put_contents($file, <<<PHP
@@ -79,21 +77,8 @@ echo "report files: ", implode(', ', array_keys($report['files'])), "\n";
 foreach ($report['files']['caf%E9 100%25.php']['functions'] as $key => $function) {
     echo "  $key: ", count($function['outcomes']), " outcomes\n";
 }
-$merge = opcov_cli(['merge', "$dir/b.json", "$dir/a.json", '-o', "$dir/merged.json"]);
-echo $merge->output;
-var_dump($merge->status, file_get_contents("$dir/merged.json") === file_get_contents("$dir/both.json"));
-foreach (['lcov', 'clover', 'html'] as $format) {
-    $convert = opcov_cli(['convert', "$dir/both.json", '--format', $format, '-o', "$dir/out.$format"]);
-    echo $convert->output, "$format: {$convert->status}\n";
-}
-$lcov = file_get_contents("$dir/out.lcov");
-preg_match_all('/^SF:.*$/m', $lcov, $lines);
-foreach ($lines[0] as $line) {
-    echo $show($line), "\n";
-}
-preg_match('/<file name="([^"]*)"/', file_get_contents("$dir/out.clover"), $clover);
-echo "clover: ", $show($clover[1]), "\n";
-echo "html names the file: ", json_encode(str_contains(file_get_contents("$dir/out.html"), 'caf%E9 100%25.php')), "\n";
+var_dump(opcov_merged("$dir/b.json", "$dir/a.json") === file_get_contents("$dir/both.json"));
+var_dump($report['paths']['root'] . '/' . rawurldecode(array_key_first($report['files'])) === $file);
 opcov_remove_dir($dir);
 --EXPECT--
 stop() files: DIR/caf\351 100%.php
@@ -111,11 +96,5 @@ report files: caf%E9 100%25.php
   Runner\a: 0 outcomes
   Runner\b: 0 outcomes
   Caf%E9\Ma%EFs::r%E9sum%E9: 2 outcomes
-int(0)
 bool(true)
-lcov: 0
-clover: 0
-html: 0
-SF:DIR/caf\351 100%.php
-clover: DIR/caf%E9 100%25.php
-html names the file: true
+bool(true)
