@@ -33,7 +33,7 @@ as the release notes, and refuses to release a version that has no section here.
   | `opcov consumers` | `phpelt uses` |
   | `opcov graph` | `phpelt graph` |
   | `opcov serve` | nothing to keep running; `phpelt lsp` for editors |
-  | `OpCov\PHPUnit\Driver` | none: `phpelt coverage run`, then `phpelt coverage convert` |
+  | `OpCov\PHPUnit\Driver` | nothing to name: `phpelt coverage run -- vendor/bin/phpunit --coverage-html build/html` writes the reports PHPUnit is asked for |
 
 - The release assets `opcov-cli-*`, and `opcov-cli` in the flake's packages and
   overlay. The flake's default package is the extension for PHP 8.5 NTS.

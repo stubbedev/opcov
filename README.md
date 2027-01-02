@@ -109,7 +109,7 @@ its tag. phpelt takes their place:
 | `opcov consumers` | `phpelt uses` |
 | `opcov graph` | `phpelt graph` |
 | `opcov serve` | no process to keep running: each command reads what the last one kept on disk; editors use `phpelt lsp` |
-| `OpCov\PHPUnit\Driver` | none: `phpelt coverage run`, then `phpelt coverage convert` |
+| `OpCov\PHPUnit\Driver` | nothing to name: `phpelt coverage run -- vendor/bin/phpunit --coverage-html build/html` writes the reports PHPUnit is asked for |
 
 Options and the JSON of the commands differ; `--help` lists them. The report
 is the same, `opcov-report/2`. `phpelt coverage run`
