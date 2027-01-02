@@ -91,11 +91,11 @@
     "phpelt": {
       "flake": false,
       "locked": {
-        "lastModified": 1798843444,
-        "narHash": "sha256-j6f9TXd7yR5gyzuSfNylYmZxKwSKxgFH539iIXNv9nY=",
+        "lastModified": 1798874599,
+        "narHash": "sha256-rGbh1nhW949JUPDAVNEmENGxM/mf9B77Get7aBA1LVs=",
         "owner": "stubbedev",
         "repo": "phpelt",
-        "rev": "b567c57b171d82e57ad5460df9ecb10904984cfe",
+        "rev": "cc4b89f1ad4935fd757c2dbc2ae11f3e1ace98d4",
         "type": "github"
       },
       "original": {
